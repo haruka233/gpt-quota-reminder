@@ -4,6 +4,8 @@ from functools import lru_cache
 from collections import OrderedDict, deque
 import time
 import material
+import os
+from runtime_paths import app_directory
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -459,7 +461,36 @@ def draw_tiny_caret(
     d.polygon([(cx - r, cy - r * 0.45), (cx + r, cy - r * 0.45), (cx, cy + r * 0.65)], fill=color)
 
 
-_BRAND_ICON_DIR = Path(__file__).resolve().parent / "assets" / "icons"
+_BRAND_ICON_DIR = app_directory(__file__) / "assets" / "icons"
+_BUNDLED_ICONS = Path(__file__).resolve().parent / "brand_assets"
+
+
+def _brand_paths(fname):
+    yield _BRAND_ICON_DIR / fname
+    if fname == "antigravity.png":
+        for key in ("LOCALAPPDATA", "ProgramFiles"):
+            base = os.environ.get(key)
+            if base and Path(base).is_absolute():
+                folder = Path(base) / "Programs" if key == "LOCALAPPDATA" else Path(base)
+                yield folder / "Antigravity/resources/app.asar.unpacked/icon.ico"
+    yield _BUNDLED_ICONS / fname
+
+
+def _read_brand(fname):
+    for path in _brand_paths(fname):
+        try:
+            with Image.open(path, formats=("PNG", "ICO")) as src:
+                if max(src.size) > 2048 or min(src.size) < 8:
+                    continue
+                im = src.convert("RGBA")
+                bbox = im.getbbox()
+                if bbox:
+                    return im.crop(bbox)
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            continue
+    return None
+
+
 _brand_raw_cache: dict[tuple[str, bool], Image.Image | None] = {}
 _brand_scaled_cache: OrderedDict[tuple[str, bool, int, int], Image.Image] = OrderedDict()
 _BRAND_CACHE_MAX = 32
@@ -480,26 +511,16 @@ def _load_brand_raw(brand: str, light: bool) -> Image.Image | None:
     else:
         _brand_raw_cache[key] = None
         return None
-    path = _BRAND_ICON_DIR / fname
-    if not path.exists():
+    im = _read_brand(fname)
+    if im is None:
         label, color = {"openai": ("O", "#137666"), "gemini": ("G", "#325cdd"),
                         "claude": ("C", "#b34c28"), "antigravity": ("A", "#693dbe")}[brand]
         im = Image.new("RGBA", (96,96))
         d = ImageDraw.Draw(im)
         d.rounded_rectangle((0,0,95,95),radius=29,fill=color)
         d.text((48,46),label,fill="white",font=load_font("ui_bold",64),anchor="mm")
-        _brand_raw_cache[key] = im
-        return im
-    try:
-        im = Image.open(path).convert("RGBA")
-        bbox = im.getbbox()
-        if bbox:
-            im = im.crop(bbox)
-        _brand_raw_cache[key] = im
-        return im
-    except OSError:
-        _brand_raw_cache[key] = None
-        return None
+    _brand_raw_cache[key] = im
+    return im
 
 
 def draw_brand_logo(

@@ -1,5 +1,10 @@
 # 版本记录
 
+## [v2.6.6](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.6) · 服务图标
+
+- 任务栏、悬停卡、详情卡和快捷按钮恢复品牌图标，更新深浅色预览。
+- 支持本地图标覆盖、读取默认安装目录中的 Antigravity 图标、离线内置图标和字母兜底。
+
 ## [v2.6.5](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.5) · Windows 便携版
 
 - 提供 Windows 11 x64 单文件 EXE，内含 Python 和界面依赖。

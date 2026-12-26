@@ -32,6 +32,7 @@ def render():
     folder.mkdir(exist_ok=True)
     for theme,bg in (("light","#e5effc"),("dark","#141c30")):
         card._theme=strip._theme=theme
+        card._agy_active_group=strip._agy_active_group="gemini" if theme=="light" else "3p"
         frame=Image.new("RGBA",(920,968),bg)
         frame.alpha_composite(strip.render_image(gpt,False,now,848,76,96),(36,30))
         frame.alpha_composite(card.render_image(gpt,False,now,2.0)[0],(30,118))

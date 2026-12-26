@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.5")
+        self.assertEqual(__version__, "2.6.6")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -706,6 +706,34 @@ class TestAntigravityIntegration(unittest.TestCase):
             ok_idem, msg_idem = restore_export_patch(pdir)
             self.assertTrue(ok_idem)
             self.assertIn("无需改动", msg_idem)
+
+    def test_bundled_brand_images(self):
+        import glass_ui as ui
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "_BRAND_ICON_DIR", Path(tmp)), patch.dict("os.environ", {"LOCALAPPDATA":"", "ProgramFiles":""}):
+            for name in ("openai_light", "openai_dark", "gemini_color", "claude_color", "antigravity"):
+                img = ui._read_brand(name + ".png")
+                self.assertGreater(img.width, 128)
+                low, high = img.getextrema()[3]
+                self.assertEqual(low, 0)
+                self.assertGreaterEqual(high, 240)
+            self.assertNotEqual(ui._read_brand("openai_light.png").tobytes(), ui._read_brand("openai_dark.png").tobytes())
+
+    def test_brand_sources_and_fallback(self):
+        import glass_ui as ui
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "_BRAND_ICON_DIR", Path(tmp)), patch.dict("os.environ", {"LOCALAPPDATA": tmp, "ProgramFiles": ""}):
+            custom, installed, bundled = ui._brand_paths("antigravity.png")
+            installed.parent.mkdir(parents=True)
+            Image.new("RGBA", (32,32), "blue").save(installed)
+            self.assertEqual(ui._read_brand(custom.name).getpixel((1,1)), (0,0,255,255))
+            Image.new("RGBA", (32,32), "red").save(custom)
+            self.assertEqual(ui._read_brand(custom.name).getpixel((1,1)), (255,0,0,255))
+            custom.write_bytes(b"broken")
+            installed.write_bytes(b"broken")
+            self.assertGreater(ui._read_brand(custom.name).width, 128)
+            with patch.object(ui, "_BUNDLED_ICONS", Path(tmp)), patch.object(ui, "_brand_raw_cache", {}):
+                for brand in ("gemini","claude","openai","antigravity"):
+                    self.assertIsNotNone(ui._load_brand_raw(brand, True).getbbox())
 
     def test_brand_icons_render(self) -> None:
         from PIL import Image

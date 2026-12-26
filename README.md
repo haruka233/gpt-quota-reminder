@@ -10,6 +10,10 @@
 
 图中使用模拟额度，通过程序的实际界面代码绘制。点击图片可放大。
 
+**v2.6.6 图标**　内置 [Lobe Icons 2.13.0](https://www.npmjs.com/package/@lobehub/icons-static-png/v/2.13.0) 的 OpenAI、Gemini、Claude 和 Antigravity 图标（[MIT 许可](brand_assets/LICENSE.txt)）。仅用于识别对应服务，商标归各自权利人所有。本工具为独立项目，未经上述厂商背书。
+
+程序优先读取 EXE 旁的 `assets/icons/` 同名 PNG。Antigravity 还会尝试读取默认安装位置的客户端图标，再使用内置彩虹 A。图标无需联网，所有来源均不可用时显示字母。
+
 ## 第一次使用
 
 1. 下载上方的 `GPT-AGY-Quota.exe`，放入可写的独立文件夹。无需安装 Python，也无需管理员权限。
@@ -58,7 +62,7 @@ py -3.12 -m venv .venv
 
 ## 数据和可选功能
 
-- 默认使用经典透明和字母图标。未打包第三方品牌素材。液态玻璃为可选效果，打开卡片时可能在内存中采样局部背景并做短时 GPU 折射。
+- 默认使用经典透明。液态玻璃为可选效果，打开卡片时可能在内存中采样局部背景并做短时 GPU 折射。
 - 本机设置、日志和额度历史位于 config.json 和 data/，不要上传这些文件。分享诊断输出前请检查本机路径、使用记录等信息。
 - Notion 交接可选。配置环境变量 NOTION_HANDOFF_PAGE_ID（页面 ID）和 NOTION_TOKEN 后，交接功能可以向指定页面写入记录。未配置密钥时记录保存在本地。
 - 公开版默认关闭第三方插件导出补丁的自动修复。手动运行 restore_agy_export.py 可能修改已安装的插件文件，通常无需运行。
