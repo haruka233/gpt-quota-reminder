@@ -5,6 +5,7 @@ from ctypes import wintypes
 import logging
 import subprocess
 import sys
+from runtime_paths import launch_command, child_env
 import time
 from pathlib import Path
 from typing import Callable, Iterable
@@ -76,25 +77,19 @@ def is_target_running(targets: Iterable[str] | None = None) -> bool:
     return bool(find_matching_processes(targets=targets))
 
 
-def _pythonw_exe() -> Path:
-    exe = Path(sys.executable)
-    pw = exe.with_name("pythonw.exe")
-    return pw if pw.exists() else exe
-
-
 def launch_gui_process(app_dir: Path, logger: logging.Logger | None = None) -> bool:
-    main_py = (app_dir / "main.py").resolve()
-    pyw = _pythonw_exe()
+    command = launch_command(app_dir)
     creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         subprocess.Popen(
-            [str(pyw), str(main_py)],
+            command,
+            env=child_env(),
             cwd=str(app_dir),
             creationflags=creationflags,
             close_fds=True,
         )
         if logger:
-            logger.info("Watcher launched GUI: %s %s", pyw, main_py)
+            logger.info("Watcher launched GUI: %s", command[0])
         return True
     except Exception as exc:
         if logger:

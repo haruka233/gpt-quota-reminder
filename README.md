@@ -1,6 +1,24 @@
 # GPT / AGY 额度提醒
 
-Windows 11 任务栏上的双平台额度工具，支持 ChatGPT / Codex 和 Google Antigravity。当前公开源码基于 v2.6.4，界面为简体中文。
+在 Windows 11 任务栏同时查看 **Codex 和 Antigravity** 的 5 小时与周额度。点击额度条展开详情，查看预计耗尽时间和下一次重置。
+
+**[下载 Windows x64 便携版 EXE](https://github.com/haruka233/gpt-quota-reminder/releases/latest/download/GPT-AGY-Quota.exe)**　·　[所有发布版本](https://github.com/haruka233/gpt-quota-reminder/releases)　·　[更新记录](CHANGELOG.md)
+
+| 浅色模式 | 深色模式 |
+| :---: | :---: |
+| [![浅色任务栏与双平台详情卡](docs/light.png)](docs/light.png) | [![深色任务栏与双平台详情卡](docs/dark.png)](docs/dark.png) |
+
+图中使用模拟额度，通过程序的实际界面代码绘制。点击图片可放大。
+
+## 第一次使用
+
+1. 下载上方的 `GPT-AGY-Quota.exe`，放入可写的独立文件夹。无需安装 Python，也无需管理员权限。
+2. 双击启动。任务栏会显示额度条，多屏时优先使用副屏。右键选择 **显示方式与位置** 可以移到主屏。
+3. 额度来自本机已登录的官方工具。只用 Codex 时可以在 **右键 → AGY 模型** 关闭 AGY。没有数据时请先看下方的同步说明。
+
+**升级**　从托盘退出后，用新 EXE 替换旧文件即可。保留同目录的 `config.json`、`data/` 和 `assets/`。如移动文件夹，需重新设置开机启动。
+
+**下载校验**　便携版未做商业代码签名。打开下载文件夹的 PowerShell，运行 `Get-FileHash .\GPT-AGY-Quota.exe -Algorithm SHA256`，与对应发布页的 SHA-256 值比对。若校验不一致，请勿运行。
 
 ## 能看到什么
 
@@ -9,7 +27,7 @@ Windows 11 任务栏上的双平台额度工具，支持 ChatGPT / Codex 和 Goo
 - 右键可以选择主副屏、悬浮窗、进度条、背景效果、静音和开机启动。
 - 周预测考虑短周期等待和约 8 小时的弹性夜间休息。预测仅供参考，实际用量和重置以服务端为准。
 
-## 安装运行
+## 从源码运行（便携版用户可跳过）
 
 使用带 Tk 的 Windows Python 3.12。在项目目录打开 PowerShell，执行以下命令。
 
@@ -52,4 +70,14 @@ Windows 下运行测试。插件恢复测试需要 Node.js 提供 node --check�
 
 ~~~powershell
 .\.venv\Scripts\python.exe -m unittest discover -p "test_*.py" -q
+~~~
+
+
+## 构建便携版
+
+使用 Windows x64 和 Python 3.12，在已安装运行依赖的虚拟环境里执行下列命令。构建输出位于 `dist/GPT-AGY-Quota.exe`。使用 `python render_preview.py` 可重新生成示例图。
+
+~~~powershell
+python -m pip install pyinstaller==6.22.3
+.\build.ps1
 ~~~

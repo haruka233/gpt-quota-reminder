@@ -21,7 +21,9 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Sequence
 
-APP_DIR = Path(__file__).resolve().parent
+from runtime_paths import app_directory, launch_command, child_env, portable
+
+APP_DIR = app_directory(__file__)
 CONFIG_PATH = APP_DIR / "config.json"
 DATA_DIR = APP_DIR / "data"
 ASSETS_DIR = APP_DIR / "assets"
@@ -540,13 +542,10 @@ def stop_existing_gui(exclude_pid: int) -> None:
 
 
 def spawn_watcher_detached() -> None:
-    exe = Path(sys.executable)
-    pw = exe.with_name("pythonw.exe")
-    target = pw if pw.exists() else exe
-    main_py = (APP_DIR / "main.py").resolve()
     creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen(
-        [str(target), str(main_py), "--watch-gpt"],
+        launch_command(APP_DIR, "--watch-gpt"),
+        env=child_env(),
         cwd=str(APP_DIR),
         creationflags=creationflags,
         close_fds=True,
@@ -1867,8 +1866,18 @@ def main() -> int:
         return 0
 
     cfg = load_config()
-    logger = setup_logging()
-    app_icon = ensure_app_icon(ASSETS_DIR)
+    try:
+        logger = setup_logging()
+        app_icon = ensure_app_icon(ASSETS_DIR)
+        if portable() and not CONFIG_PATH.exists():
+            save_config(cfg)
+    except OSError:
+        if not portable():
+            raise
+        ctypes.windll.user32.MessageBoxW(None, "无法写入配置或数据。请把 EXE 移到可写的独立文件夹后再打开。", APP_NAME, 0x10)
+        return 1
+    if portable() and (args.doctor or args.status):
+        sys.stdout = (DATA_DIR / "diagnostics.txt").open("w", encoding="utf-8")
 
     if args.doctor:
         return run_doctor(cfg)
@@ -2005,7 +2014,7 @@ def main() -> int:
             print(f"  -> [{ev.source}/{ev.kind}] ok={ok} {ev.title} | {ev.message} ({msg})")
         return 0
 
-    if args.restart:
+    if args.restart and not portable():
         stop_existing_gui(os.getpid())
 
     mutex = acquire_mutex(GUI_MUTEX_NAME)

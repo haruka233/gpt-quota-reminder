@@ -1,0 +1,14 @@
+# 版本记录
+
+## [v2.6.5](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.5) · Windows 便携版
+
+- 提供 Windows 11 x64 单文件 EXE，内含 Python 和界面依赖。
+- 配置、额度历史和运行日志跟随 EXE 所在目录，支持保留数据升级。
+- 开机启动和跟随 GPT 启动适配便携路径，支持中文及含空格的目录。
+- 首页新增深浅色实机界面渲染图、下载入口和校验说明。
+
+## [v2.6.4](https://github.com/haruka233/gpt-quota-reminder/tree/5186493ce528d6c3cda6732f9b771fa5abb0a9bf) · 首个公开源码快照
+
+- GPT 与 AGY 双平台查询、任务栏进度条、重置倒计时与用量预测。
+- 加入夜间休息时段、网络恢复重试、提醒与分组菜单。
+- 公开版本使用字母图标，默认关闭第三方插件补丁自动修复。

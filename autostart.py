@@ -4,6 +4,7 @@ import base64
 import os
 import subprocess
 import sys
+from runtime_paths import launch_command
 from pathlib import Path
 
 from version import APP_NAME, APP_USER_MODEL_ID, SHORTCUT_NAME, WATCHER_SHORTCUT_NAME, __version__
@@ -19,12 +20,6 @@ def startup_shortcut_path() -> Path:
 
 def watcher_startup_shortcut_path() -> Path:
     return Path(os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup")) / WATCHER_SHORTCUT_NAME
-
-
-def _pythonw_path() -> Path:
-    exe = Path(sys.executable)
-    pw = exe.with_name("pythonw.exe")
-    return pw if pw.exists() else exe
 
 
 def _decode_bytes(data: bytes | None) -> str:
@@ -72,11 +67,10 @@ def _create_shortcut(
     extra_args: str = "",
     description: str | None = None,
 ) -> tuple[bool, str]:
-    pyw = _pythonw_path()
-    main_py = (app_dir / "main.py").resolve()
+    target, *args = launch_command(app_dir)
     lnk_s = str(lnk_path).replace("'", "''")
-    target_s = str(pyw).replace("'", "''")
-    full_args = f'"{main_py}"' + (f" {extra_args.strip()}" if extra_args.strip() else "")
+    target_s = target.replace("'", "''")
+    full_args = " ".join([*(f'"{arg}"' for arg in args), extra_args.strip()]).strip()
     args_s = full_args.replace("'", "''")
     cwd_s = str(app_dir.resolve()).replace("'", "''")
     icon_s = str(icon_path.resolve()).replace("'", "''")

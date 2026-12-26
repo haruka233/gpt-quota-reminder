@@ -10,3 +10,7 @@ config*.json
 .env*
 .vscode/
 .idea/
+
+build/
+dist/
+*.spec

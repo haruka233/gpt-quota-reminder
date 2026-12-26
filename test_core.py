@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.4")
+        self.assertEqual(__version__, "2.6.5")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1793,6 +1793,32 @@ class TestNetwork264(unittest.TestCase):
             self.assertFalse(a.passed("开机直启"))
             a.start(tmp,True)
             self.assertTrue(a.passed("开机直启"))
+
+
+class TestPortable265(unittest.TestCase):
+    def test_portable_launch_and_storage(self):
+        import runtime_paths as rt
+        exe = Path.cwd() / "带 空格" / "GPT-AGY-Quota.exe"
+        with patch.object(rt.sys,"frozen",True,create=True), patch.object(rt.sys,"executable",str(exe)):
+            self.assertEqual(rt.app_directory("ignored.py"),exe.parent)
+            self.assertEqual(rt.launch_command(exe.parent,"--watch-gpt"),[str(exe),"--watch-gpt"])
+            self.assertEqual(rt.child_env()["PYINSTALLER_RESET_ENVIRONMENT"],"1")
+
+    def test_source_launch(self):
+        from runtime_paths import launch_command
+        self.assertEqual(launch_command(Path.cwd(),"--startup")[1:],
+                         [str(Path.cwd()/"main.py"),"--startup"])
+
+    def test_shortcut_target(self):
+        import autostart, runtime_paths as rt
+        exe = Path.cwd()/"app space"/"GPT-AGY-Quota.exe"
+        with patch.object(rt.sys,"frozen",True,create=True), patch.object(rt.sys,"executable",str(exe)), patch.object(autostart,"_run_ps_encoded",return_value=(True,"")) as run:
+            autostart._create_shortcut(Path("test.lnk"),exe.parent,Path("icon.ico"),extra_args="--startup")
+            script = run.call_args.args[0]
+            self.assertIn(str(exe),script)
+            self.assertIn("--startup",script)
+            self.assertNotIn("main.py",script)
+            self.assertNotIn("pythonw.exe",script)
 
 
 if __name__ == "__main__":
