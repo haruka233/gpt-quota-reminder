@@ -1,0 +1,684 @@
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from codex_reader import QuotaSnapshot, QuotaWindow, format_reset_time
+from agy_reader import AgySnapshot
+
+
+MAX_SAMPLES_PER_CYCLE = 360
+SAMPLE_WINDOW_SECONDS = 45 * 60
+SAMPLE_WINDOW_LONG_SECONDS = 24 * 3600
+SAMPLE_MIN_GAP_SECONDS = 60.0
+MIN_PREDICTION_SPAN_SECONDS = 60.0
+MIN_PREDICTION_USED_DELTA = 1.0
+MIN_LONG_PREDICTION_SPAN_SECONDS = 30 * 60.0
+MIN_LONG_PREDICTION_USED_DELTA = 2.0
+
+
+@dataclass(frozen=True)
+class WindowPrediction:
+    window_key: str
+    burn_rate_per_hour: float
+    seconds_to_empty: float | None
+    will_exhaust_before_reset: bool
+    projected_remaining_at_reset: float
+    sample_count: int
+    last_change: float | None = None
+
+
+REST_HOURS = 8.0
+
+
+def rest_window(now, last):
+    """Estimate this night's start only. Never treat daytime inactivity as sleep."""
+    if last is None or last > now or now-last > 14*3600:
+        return None
+    local = dt.datetime.fromtimestamp(last)
+    hour = local.hour + local.minute/60
+    midnight = local.replace(hour=0,minute=0,second=0,microsecond=0)
+    if hour >= 21:
+        midnight += dt.timedelta(days=1)
+        # Only infer an earlier bedtime after an actual quiet interval.
+        shift = max(-2.0,min(0.0,hour+0.5-24)) * min(1.0,max(0.0,(now-last-1800)/3600))
+    elif hour < 5:
+        shift = min(4.5,hour+0.5)
+    elif hour < 10:
+        # A morning quota change is evidence of waking up.
+        shift = min(0.0,hour-REST_HOURS-1)
+    else:
+        return None
+    return midnight.date(),shift
+
+
+def activity_weight(timestamp: float, window=None) -> float:
+    """Eight-hour soft rest interval with symmetric one-hour transitions."""
+    local = dt.datetime.fromtimestamp(timestamp)
+    hour = local.hour + local.minute/60 + local.second/3600
+    date = local.date()
+    if hour >= 18:
+        date += dt.timedelta(days=1)
+        hour -= 24
+    if window and date == window[0]:
+        hour -= window[1]
+    rest = max(0.0,min(1.0,(hour+1)/2,(REST_HOURS+1-hour)/2))
+    return 1.0-0.9*rest
+
+
+def weighted_time(start, end):
+    total = 0.0
+    window = rest_window(end,start) if end-start >= 3600 else None
+    while start < end:
+        stop = min(end, start + 900)
+        total += (stop-start)*activity_weight((start+stop)/2,window)
+        start = stop
+    return total
+
+
+def estimate_prediction_from_samples(
+    samples: list[list[float]] | None,
+    current_used: float,
+    seconds_until_reset: float | None,
+    window_key: str = "primary",
+    window_minutes: int | None = None,
+    now: float | None = None,
+) -> WindowPrediction | None:
+    """Estimate burn rate, depletion ETA, and projected remaining % at reset via linear regression."""
+    if not samples or len(samples) < 2:
+        return None
+    if current_used >= 100 or current_used <= 0.0 or (seconds_until_reset is not None and seconds_until_reset <= 0):
+        return None
+
+    ordered = sorted(((float(t), float(u)) for t, u in samples), key=lambda x: x[0])
+    # Filter monotonic drops from stale session replays
+    clean: list[tuple[float, float]] = []
+    max_u = -1.0
+    for t, u in ordered:
+        if u < max_u - 0.05:
+            continue
+        if clean and abs(u - clean[-1][1]) < 0.05:
+            continue
+        max_u = max(max_u, u)
+        clean.append((t, u))
+    if len(clean) < 2:
+        return None
+
+    t_last = clean[-1][0]
+    is_long = (window_minutes or 0) >= 1440
+    horizon = SAMPLE_WINDOW_LONG_SECONDS if is_long else SAMPLE_WINDOW_SECONDS
+    # No changes are recorded while idle. Age estimates against wall time.
+    clock = max(t_last, now) if now is not None else t_last
+    if clock - t_last >= horizon or current_used < max_u - 0.5:
+        return None
+    cutoff = clock - horizon
+    recent = [(t, u) for t, u in clean if t >= cutoff]
+    if len(recent) < 2:
+        return None
+
+    span = recent[-1][0] - recent[0][0]
+    delta = recent[-1][1] - recent[0][1]
+    min_span = MIN_LONG_PREDICTION_SPAN_SECONDS if is_long else MIN_PREDICTION_SPAN_SECONDS
+    min_delta = MIN_LONG_PREDICTION_USED_DELTA if is_long else MIN_PREDICTION_USED_DELTA
+    if span < min_span or delta < min_delta:
+        return None
+
+    # Ordinary least squares slope (percent / second), shifted by t0 for numerical stability
+    t0 = recent[0][0]
+    xs = [t - t0 for t, _ in recent]
+    idle = clock - t_last
+    if is_long:
+        # Count observed bursts at full rate. Compress long quiet overnight gaps.
+        xs = [0.0]
+        for (a,_), (b,_) in zip(recent,recent[1:]):
+            xs.append(xs[-1] + (b-a if b-a <= 3600 else weighted_time(a,b)))
+        span = xs[-1]
+        if span < min_span:
+            return None
+        idle = weighted_time(t_last,clock)
+    ys = [u for _, u in recent]
+    mx = sum(xs) / len(xs)
+    my = sum(ys) / len(ys)
+    denom = sum((x - mx) ** 2 for x in xs)
+    if denom <= 0:
+        return None
+    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / denom
+    if slope <= 1e-6:
+        return None
+
+    # Gradually reduce the extrapolated rate during inactivity.
+    slope *= span / (span + idle)
+    rate_per_hour = round(slope * 3600.0, 1)
+    if rate_per_hour <= 0:
+        return None
+    rem_now = max(0.0, 100.0 - current_used)
+    secs_to_empty = rem_now / slope
+    will_exhaust = bool(
+        seconds_until_reset is not None and seconds_until_reset > 0 and secs_to_empty < seconds_until_reset
+    )
+    proj_used = current_used + slope * max(0.0, seconds_until_reset or 0.0)
+    proj_rem = round(max(0.0, min(100.0, 100.0 - proj_used)), 1)
+    return WindowPrediction(
+        window_key=window_key,
+        burn_rate_per_hour=rate_per_hour,
+        seconds_to_empty=secs_to_empty,
+        will_exhaust_before_reset=will_exhaust,
+        projected_remaining_at_reset=proj_rem,
+        sample_count=len(recent),
+        last_change=t_last,
+    )
+
+
+def limit_weekly(preds: dict[str, WindowPrediction], windows: dict[str, QuotaWindow], now: float) -> None:
+    """Convert weekly demand to wall time, accounting for pauses at the short limit."""
+    short, week = windows.get("primary"), windows.get("secondary")
+    p, weekly = preds.get("primary"), preds.get("secondary")
+    if week and week.raw_remaining_percent <= 0 and (not week.resets_at or week.resets_at > now):
+        preds.pop("primary", None)
+        return
+    if not (week and weekly and weekly.seconds_to_empty and
+            (week.window_minutes or 0) >= 1440 and week.resets_at and week.resets_at > now):
+        return
+    cycle = 5*3600
+    boundary = now+cycle
+    budget = available = cycle
+    if short and short.window_minutes == 300:
+        if short.resets_at and short.resets_at > now:
+            boundary = short.resets_at
+            if short.raw_remaining_percent <= 0:
+                available = 0.0
+            elif p and p.seconds_to_empty and p.seconds_to_empty > 0:
+                available = p.seconds_to_empty
+                budget = min(cycle, available*100/short.raw_remaining_percent)
+        elif short.raw_remaining_percent <= 0:
+            preds.pop("secondary",None)
+            return
+    demand = weekly.seconds_to_empty
+    last = max(weekly.last_change or -1e12, (p.last_change if p else None) or -1e12)
+    window = rest_window(now,last)
+    # Accumulate usable time once, cutting intervals at each actual reset.
+    cursor, consumed, usable, eta = now, 0.0, 0.0, None
+    end = min(now+10*86400, week.resets_at+86400)
+    while cursor < end:
+        if cursor >= boundary:
+            boundary += cycle
+            available = budget
+        stop = min(cursor+900, boundary, end)
+        if cursor < week.resets_at:
+            stop = min(stop,week.resets_at)
+        mid = (cursor+stop)/2
+        # Recent observed consumption overrides the night prior, then fades.
+        active = max(0.0,min(1.0,(last+3600-mid)/1800))
+        weight = max(activity_weight(mid,window),active)
+        work = min(available,(stop-cursor)*weight)
+        if eta is None and consumed+work >= demand:
+            eta = cursor-now + (demand-consumed)/weight
+        consumed += work
+        available -= work
+        if stop <= week.resets_at:
+            usable = consumed
+        if stop >= week.resets_at and eta is not None:
+            break
+        cursor = stop
+    horizon = week.resets_at - now
+    remaining = week.raw_remaining_percent * max(0, 1 - usable / demand)
+    preds["secondary"] = replace(weekly, seconds_to_empty=eta,
+                                 will_exhaust_before_reset=eta is not None and eta < horizon,
+                                 projected_remaining_at_reset=round(remaining, 1))
+
+
+def estimate_depletion_from_samples(
+    samples: list[list[float]] | None,
+    current_used: float,
+    seconds_until_reset: float | None,
+) -> float | None:
+    """Estimate seconds until used_percent reaches 100%, ONLY if earlier than reset."""
+    if seconds_until_reset is None or seconds_until_reset <= 0:
+        return None
+    pred = estimate_prediction_from_samples(samples, current_used, seconds_until_reset)
+    if pred is not None and pred.will_exhaust_before_reset:
+        return pred.seconds_to_empty
+    return None
+
+
+@dataclass
+class AlertEvent:
+    kind: str  # "low_20" | "low_10" | "reset_soon" | "reset_done" | "combined"
+    level: str  # "info" | "warning" | "critical"
+    title: str
+    message: str
+    window_key: str
+    cycle_id: str
+    created_at: float
+    source: str = "codex"
+
+
+class ReminderEngine:
+    def __init__(
+        self,
+        state_path: Path,
+        low_thresholds: list[int] | None = None,
+        reset_soon_minutes: int = 30,
+        reset_notify_grace_hours: float = 6.0,
+    ) -> None:
+        self.state_path = Path(state_path)
+        thresholds = sorted({int(x) for x in (low_thresholds or [20, 10]) if 0 <= int(x) <= 100}, reverse=True)
+        self.low_thresholds = thresholds
+        self.reset_soon_seconds = max(60, int(reset_soon_minutes) * 60)
+        self.reset_notify_grace_seconds = max(300.0, float(reset_notify_grace_hours) * 3600.0)
+        self.state: dict[str, Any] = self._load_state()
+
+    def _load_state(self) -> dict[str, Any]:
+        if not self.state_path.exists():
+            return {"windows": {}, "history": []}
+        try:
+            data = json.loads(self.state_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data.setdefault("windows", {})
+                data.setdefault("history", [])
+                return data
+        except (OSError, json.JSONDecodeError):
+            pass
+        return {"windows": {}, "history": []}
+
+    def _save_state(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self.state_path)
+
+    def _prune_old_entries(self, now: float) -> None:
+        cutoff = now - 14 * 86400
+        windows = self.state.get("windows", {})
+        for key in list(windows.keys()):
+            entry = windows.get(key)
+            if not isinstance(entry, dict):
+                del windows[key]
+                continue
+            touched = float(entry.get("updated_at") or 0.0)
+            if touched and touched < cutoff:
+                del windows[key]
+        history = self.state.get("history", [])
+        if len(history) > 50:
+            self.state["history"] = history[-50:]
+
+    def _fmt_pct(self, val: float) -> str:
+        return f"{val:.1f}%"
+
+    def _merge_samples(self, entry: dict[str, Any], seed_samples: list[list[float]] | None) -> bool:
+        if not seed_samples:
+            return False
+        existing = entry.get("samples")
+        combined: list[tuple[float, float]] = []
+        if isinstance(existing, list):
+            combined.extend((float(t), float(u)) for t, u in existing if len((t, u)) == 2)
+        combined.extend((float(t), float(u)) for t, u in seed_samples if len((t, u)) == 2)
+        combined.sort(key=lambda x: (x[0], x[1]))
+        cleaned: list[list[float]] = []
+        max_u = -1.0
+        for t, u in combined:
+            if u < max_u - 0.05:
+                continue
+            if cleaned and abs(u - cleaned[-1][1]) < 0.05:
+                continue
+            max_u = max(max_u, u)
+            cleaned.append([round(t, 1), round(u, 1)])
+        cleaned = cleaned[-MAX_SAMPLES_PER_CYCLE:]
+        if cleaned != existing:
+            entry["samples"] = cleaned
+            return True
+        return False
+
+    def _record_sample(self, entry: dict[str, Any], ts_now: float, used: float) -> bool:
+        samples = entry.get("samples")
+        if not isinstance(samples, list):
+            samples = []
+            entry["samples"] = samples
+        if samples:
+            last_ts, last_used = float(samples[-1][0]), float(samples[-1][1])
+            if used < last_used or (used - last_used < 0.2 and used < 100):
+                return False
+            if abs(used - last_used) < 0.05:
+                return False
+            if ts_now < last_ts:
+                return False
+        samples.append([round(ts_now, 1), round(used, 1)])
+        if len(samples) > MAX_SAMPLES_PER_CYCLE:
+            entry["samples"] = samples[-MAX_SAMPLES_PER_CYCLE:]
+        return True
+
+    def get_predictions_detail(
+        self, snapshot: QuotaSnapshot | None, now: float | None = None
+    ) -> dict[str, WindowPrediction]:
+        if snapshot is None or not snapshot.available:
+            return {}
+        ts_now = now if now is not None else dt.datetime.now().timestamp()
+        lid = snapshot.limit_id or "codex"
+        windows_state = self.state.get("windows", {})
+        preds: dict[str, WindowPrediction] = {}
+        for wkey in ("primary", "secondary"):
+            w = snapshot.windows.get(wkey)
+            if w is None or (w.resets_at is not None and ts_now >= w.resets_at):
+                continue
+            merged_samples: list[list[float]] = []
+            entry = windows_state.get(f"{lid}:{w.key}:{w.cycle_id}")
+            if isinstance(entry, dict) and isinstance(entry.get("samples"), list):
+                merged_samples.extend(entry["samples"])
+            seeded = snapshot.recent_samples.get(wkey) if hasattr(snapshot, "recent_samples") else None
+            if seeded:
+                merged_samples.extend(seeded)
+            secs_left = (w.resets_at - ts_now) if w.resets_at is not None else None
+            pred = estimate_prediction_from_samples(
+                merged_samples, w.raw_used_percent, secs_left, window_key=wkey, window_minutes=w.window_minutes, now=ts_now
+            )
+            if pred is not None:
+                preds[wkey] = pred
+        limit_weekly(preds, snapshot.windows, ts_now)
+        return preds
+
+    def get_predictions(self, snapshot: QuotaSnapshot | None, now: float | None = None) -> dict[str, float]:
+        details = self.get_predictions_detail(snapshot, now=now)
+        return {
+            k: p.seconds_to_empty
+            for k, p in details.items()
+            if p.will_exhaust_before_reset and p.seconds_to_empty is not None
+        }
+
+    def get_stats(self, now: float | None = None) -> dict[str, object]:
+        ts_now = now if now is not None else dt.datetime.now().timestamp()
+        local_tz = dt.datetime.now().astimezone().tzinfo
+        today_prefix = dt.datetime.fromtimestamp(ts_now, tz=local_tz).strftime("%Y-%m-%d")
+        history = self.state.get("history", [])
+        today_alerts = 0
+        last_low: str | None = None
+        last_reset: str | None = None
+        for item in history:
+            if not isinstance(item, dict):
+                continue
+            t_str = str(item.get("time") or "")
+            if t_str.startswith(today_prefix):
+                today_alerts += 1
+            kind = str(item.get("kind") or "")
+            if kind in ("low_20", "low_10", "combined") or str(item.get("level") or "") == "critical":
+                last_low = t_str
+            if kind == "reset_done":
+                last_reset = t_str
+        return {
+            "today_alerts": today_alerts,
+            "total_history": len(history),
+            "tracked_cycles": len(self.state.get("windows", {})),
+            "last_low_time": last_low,
+            "last_reset_time": last_reset,
+        }
+
+    def get_agy_predictions_detail(
+        self, agy_snapshot: AgySnapshot | None, now: float | None = None
+    ) -> dict[str, dict[str, WindowPrediction]]:
+        if agy_snapshot is None or not agy_snapshot.available or agy_snapshot.stale:
+            return {}
+        ts_now = now if now is not None else dt.datetime.now().timestamp()
+        windows_state = self.state.get("windows", {})
+        result: dict[str, dict[str, WindowPrediction]] = {}
+        for group in agy_snapshot.groups:
+            gpreds: dict[str, WindowPrediction] = {}
+            for wkey in ("primary", "secondary"):
+                w = group.windows.get(wkey)
+                if w is None or (w.resets_at is not None and ts_now >= w.resets_at):
+                    continue
+                entry = windows_state.get(f"agy:{group.id}:{w.key}:{w.cycle_id}")
+                samples = entry.get("samples") if (isinstance(entry, dict) and isinstance(entry.get("samples"), list)) else None
+                secs_left = (w.resets_at - ts_now) if w.resets_at is not None else None
+                pred = estimate_prediction_from_samples(
+                    samples, w.raw_used_percent, secs_left, window_key=wkey, window_minutes=w.window_minutes, now=ts_now
+                )
+                if pred is not None:
+                    gpreds[wkey] = pred
+            limit_weekly(gpreds, group.windows, ts_now)
+            if gpreds:
+                result[group.id] = gpreds
+        return result
+
+    def _evaluate_window(
+        self,
+        windows_state: dict[str, Any],
+        state_key: str,
+        w: QuotaWindow,
+        title_prefix: str,
+        switch_tip: str,
+        seed_samples: list[list[float]] | None,
+        sample_ts: float,
+        ts_now: float,
+        source: str,
+    ) -> tuple[AlertEvent | None, bool]:
+        dirty = False
+        entry = windows_state.get(state_key)
+        if not isinstance(entry, dict):
+            entry = {"updated_at": ts_now}
+            windows_state[state_key] = entry
+            dirty = True
+
+        # Case 1: Reset time has arrived / elapsed
+        if w.reset_elapsed and w.resets_at is not None:
+            if not entry.get("reset_done"):
+                entry["reset_done"] = True
+                entry["updated_at"] = ts_now
+                dirty = True
+                age = ts_now - w.resets_at
+                if w.raw_used_percent > 0 and 0 <= age <= self.reset_notify_grace_seconds:
+                    title = f"{title_prefix} {w.label}已重置恢复"
+                    msg = (
+                        f"已到达重置时间（{format_reset_time(w.resets_at, ts_now)}），"
+                        f"预计额度已恢复可用，可切回继续使用（下次同步后自动校准）。"
+                    )
+                    return (
+                        AlertEvent(
+                            kind="reset_done",
+                            level="info",
+                            title=title,
+                            message=msg,
+                            window_key=w.key,
+                            cycle_id=w.cycle_id,
+                            created_at=ts_now,
+                            source=source,
+                        ),
+                        True,
+                    )
+            return None, dirty
+
+        # Seed & track monotonic consumption trend samples for burn-rate prediction
+        if self._merge_samples(entry, seed_samples):
+            entry["updated_at"] = ts_now
+            dirty = True
+        if self._record_sample(entry, sample_ts, w.raw_used_percent):
+            entry["updated_at"] = ts_now
+            dirty = True
+
+        # Case 2: Active window — check low quota thresholds & reset-soon
+        rem = w.raw_remaining_percent
+        reset_str = format_reset_time(w.resets_at, ts_now)
+        mins_left = int(max(1, round((w.seconds_until_reset or 0) / 60))) if w.seconds_until_reset else None
+
+        triggered_low: int | None = None
+        unseen_hit = [th for th in self.low_thresholds if rem <= th and not entry.get(f"low_{th}")]
+        if unseen_hit:
+            triggered_low = min(unseen_hit)
+            for th in unseen_hit:
+                entry[f"low_{th}"] = True
+            entry["updated_at"] = ts_now
+            dirty = True
+
+        triggered_reset_soon = False
+        if (
+            w.resets_at is not None
+            and w.seconds_until_reset is not None
+            and 0 < w.seconds_until_reset <= self.reset_soon_seconds
+            and not entry.get("reset_soon")
+        ):
+            triggered_reset_soon = True
+            entry["reset_soon"] = True
+            entry["updated_at"] = ts_now
+            dirty = True
+
+        ev: AlertEvent | None = None
+        if triggered_low is not None and triggered_reset_soon:
+            level = "critical" if triggered_low <= 10 else "warning"
+            if rem <= 0.05:
+                title = f"{title_prefix} {w.label}已耗尽 · 即将重置"
+                tip = f"可先切到 {switch_tip}；"
+            else:
+                title = f"{title_prefix} {w.label}剩余 {self._fmt_pct(rem)} · 即将重置"
+                tip = f"建议尽快收尾或切到 {switch_tip}；"
+            msg = (
+                f"当前剩余 {self._fmt_pct(rem)}（已用 {self._fmt_pct(w.raw_used_percent)}），"
+                f"{tip}将于 {reset_str}（约 {mins_left} 分钟后）重置。"
+            )
+            ev = AlertEvent(
+                kind="combined",
+                level=level,
+                title=title,
+                message=msg,
+                window_key=w.key,
+                cycle_id=w.cycle_id,
+                created_at=ts_now,
+                source=source,
+            )
+        elif triggered_low is not None:
+            level = "critical" if triggered_low <= 10 else "warning"
+            if rem <= 0.05:
+                title = f"{title_prefix} {w.label}已耗尽"
+                msg = f"当前剩余 0%（已用 100%），建议先切到 {switch_tip}。下次重置：{reset_str}。"
+            else:
+                title = f"{title_prefix} {w.label}低额度提醒（剩 {self._fmt_pct(rem)}）"
+                msg = (
+                    f"已低于 {triggered_low}% 阈值（已用 {self._fmt_pct(w.raw_used_percent)}），"
+                    f"可准备收尾或切到 {switch_tip}。下次重置：{reset_str}。"
+                )
+            ev = AlertEvent(
+                kind=f"low_{triggered_low}",
+                level=level,
+                title=title,
+                message=msg,
+                window_key=w.key,
+                cycle_id=w.cycle_id,
+                created_at=ts_now,
+                source=source,
+            )
+        elif triggered_reset_soon:
+            title = f"{title_prefix} {w.label}将于 {mins_left} 分钟后重置"
+            if rem <= 5:
+                msg = f"将在 {reset_str} 重置恢复可用（当前剩 {self._fmt_pct(rem)}）。"
+            else:
+                msg = f"将在 {reset_str} 重置，当前仍剩 {self._fmt_pct(rem)}，有需要可趁重置前用掉。"
+            ev = AlertEvent(
+                kind="reset_soon",
+                level="info",
+                title=title,
+                message=msg,
+                window_key=w.key,
+                cycle_id=w.cycle_id,
+                created_at=ts_now,
+                source=source,
+            )
+
+        if entry.get("last_remaining") != rem:
+            entry["last_remaining"] = rem
+            entry["updated_at"] = ts_now
+            dirty = True
+
+        return ev, dirty
+
+    def _finalize_events(self, events: list[AlertEvent], dirty: bool, ts_now: float, muted: bool) -> list[AlertEvent]:
+        if events:
+            history = self.state.setdefault("history", [])
+            for ev in events:
+                history.append(
+                    {
+                        "time": dt.datetime.fromtimestamp(ev.created_at).strftime("%Y-%m-%d %H:%M:%S"),
+                        "source": ev.source,
+                        "kind": ev.kind,
+                        "level": ev.level,
+                        "title": ev.title,
+                        "message": ev.message,
+                        "muted": muted,
+                    }
+                )
+            dirty = True
+
+        if dirty:
+            self._prune_old_entries(ts_now)
+            self._save_state()
+
+        return [] if muted else events
+
+    def evaluate(self, snapshot: QuotaSnapshot, now: float | None = None, muted: bool = False) -> list[AlertEvent]:
+        ts_now = now if now is not None else dt.datetime.now().timestamp()
+        if not snapshot.available:
+            return []
+
+        events: list[AlertEvent] = []
+        windows_state: dict[str, Any] = self.state.setdefault("windows", {})
+        dirty = False
+        lid = snapshot.limit_id or "codex"
+        sample_ts = snapshot.observed_ts if (snapshot.observed_ts and snapshot.observed_ts <= ts_now) else ts_now
+
+        for wkey in ("primary", "secondary"):
+            w: QuotaWindow | None = snapshot.windows.get(wkey)
+            if w is None:
+                continue
+            seeded = snapshot.recent_samples.get(wkey) if hasattr(snapshot, "recent_samples") else None
+            ev, w_dirty = self._evaluate_window(
+                windows_state=windows_state,
+                state_key=f"{lid}:{w.key}:{w.cycle_id}",
+                w=w,
+                title_prefix="ChatGPT/Codex",
+                switch_tip="Antigravity",
+                seed_samples=seeded,
+                sample_ts=sample_ts,
+                ts_now=ts_now,
+                source="codex",
+            )
+            if w_dirty:
+                dirty = True
+            if ev is not None:
+                events.append(ev)
+
+        return self._finalize_events(events, dirty, ts_now, muted)
+
+    def evaluate_agy(
+        self, agy_snapshot: AgySnapshot | None, now: float | None = None, muted: bool = False
+    ) -> list[AlertEvent]:
+        ts_now = now if now is not None else dt.datetime.now().timestamp()
+        if agy_snapshot is None or not agy_snapshot.available or agy_snapshot.stale:
+            return []
+
+        events: list[AlertEvent] = []
+        windows_state: dict[str, Any] = self.state.setdefault("windows", {})
+        dirty = False
+        sample_ts = agy_snapshot.observed_ts if (agy_snapshot.observed_ts and agy_snapshot.observed_ts <= ts_now) else ts_now
+
+        for group in agy_snapshot.groups:
+            for wkey in ("primary", "secondary"):
+                w: QuotaWindow | None = group.windows.get(wkey)
+                if w is None:
+                    continue
+                ev, w_dirty = self._evaluate_window(
+                    windows_state=windows_state,
+                    state_key=f"agy:{group.id}:{w.key}:{w.cycle_id}",
+                    w=w,
+                    title_prefix=f"Antigravity {group.name}",
+                    switch_tip="ChatGPT/Codex",
+                    seed_samples=None,
+                    sample_ts=sample_ts,
+                    ts_now=ts_now,
+                    source="agy",
+                )
+                if w_dirty:
+                    dirty = True
+                if ev is not None:
+                    events.append(ev)
+
+        return self._finalize_events(events, dirty, ts_now, muted)
