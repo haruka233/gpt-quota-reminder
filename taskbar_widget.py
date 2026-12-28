@@ -653,17 +653,34 @@ class TaskbarStrip:
                 eta, reset = cd_text
                 color = warn_cd_fg if (warn_cd or rem == 0) and not muted else dim_fg
                 unit = scale * ss
-                for label, icon, right, ink in (
-                    (eta, "trend_down" if warn_cd else "", x_right - round(49 * unit), color),
-                    (reset, "refresh" if not elapsed else "", x_right, dim_fg),
-                ):
-                    if not label:
-                        continue
-                    draw_text_shadowed(d, (right, cy), label, f_cd, ink, tshadow, anchor="rm", scale=ss)
-                    if icon:
-                        cx = right - round(d.textlength(label, font=f_cd) + 6 * unit)
-                        draw_fluent_icon(d, icon, cx, cy, round(3.5 * unit), ink,
+                reset_icon = "refresh" if (reset and not elapsed) else ""
+                eta_icon = "trend_down" if (eta and warn_cd) else ""
+                if reset:
+                    draw_text_shadowed(d, (x_right, cy), reset, f_cd, dim_fg, tshadow, anchor="rm", scale=ss)
+                    reset_w = d.textlength(reset, font=f_cd)
+                    if reset_icon:
+                        cx = x_right - round(reset_w + 6 * unit)
+                        draw_fluent_icon(d, reset_icon, cx, cy, round(3.5 * unit), dim_fg,
                                          stroke=max(1, round(1.1 * unit)))
+                    reset_left = x_right - reset_w - (11.5 * unit if reset_icon else 0.0)
+                else:
+                    reset_left = float(x_right)
+                if eta:
+                    gap = 8.0 * unit
+                    eta_right = round(reset_left - gap) if reset else x_right
+                    eta_w = d.textlength(eta, font=f_cd)
+                    pct_right = x_val + d.textlength(str(pct_text), font=f_val) + 4.0 * unit
+                    icon_pad = 10.5 * unit if eta_icon else 0.0
+                    # Gently tighten gap for ultra-wide strings like "100.0% · 12h34m · 23h59m".
+                    if reset and eta_right - eta_w - icon_pad < pct_right:
+                        eta_right = round(reset_left - 5.0 * unit)
+                    show_eta_icon = bool(eta_icon) and (eta_right - eta_w - icon_pad >= pct_right)
+                    if eta_right - eta_w >= pct_right:
+                        draw_text_shadowed(d, (eta_right, cy), eta, f_cd, color, tshadow, anchor="rm", scale=ss)
+                        if show_eta_icon:
+                            cx = eta_right - round(eta_w + 6 * unit)
+                            draw_fluent_icon(d, eta_icon, cx, cy, round(3.5 * unit), color,
+                                             stroke=max(1, round(1.1 * unit)))
 
         if self._show_bars:
             for row, by in zip(rows, bar_ys):

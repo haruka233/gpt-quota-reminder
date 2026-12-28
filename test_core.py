@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.14")
+        self.assertEqual(__version__, "2.6.15")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2195,6 +2195,39 @@ class TestGradient2614(unittest.TestCase):
         for edge in (None, 0.0, 1.0, 100.0):
             edge_cv = Image.new("RGBA", (120, 20), (0, 0, 0, 0))
             composite_gradient_pill(edge_cv, 4, 4, 116, 16, edge, (0, 0, 0, 40), c0, c1, color_mid=cm)
+
+    def test_taskbar_strip_dynamic_countdown_spacing(self):
+        import tkinter as tk
+        from taskbar_widget import TaskbarStrip
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            now = 1_800_000_000
+            strip = TaskbarStrip(root, "primary", 285, lambda *_: None, lambda *_: None)
+            strip._taskbar_style = "glass"
+            strip._theme = "dark"
+            gpt = _make_snapshot(100.0, now + 3900, 0.1, now + 86340, now)
+            gem = _make_snapshot(17.9, now + 8400, 74.4, now + 79200, now)
+            strip._snapshot = gpt
+            strip._agy_snapshot = AgySnapshot(
+                available=True,
+                observed_ts=now - 5,
+                plan_type="PRO",
+                groups=[AgyGroup(id="gemini", name="Gemini", short_name="Gem", windows=gem.windows)],
+            )
+            strip._predictions = {"secondary": WindowPrediction("secondary", 2, 45240, True, 0, 8)}
+            strip._agy_predictions = {
+                "gemini": {
+                    "primary": WindowPrediction("primary", 22, 13300, True, 0, 10),
+                    "secondary": WindowPrediction("secondary", 4.2, 23000, True, 0, 10),
+                }
+            }
+            im = strip.render_image(gpt, False, now, 848, 76, 96)
+            self.assertEqual(im.size, (848, 76))
+            strip.destroy()
+        finally:
+            root.destroy()
 
 
 if __name__ == "__main__":

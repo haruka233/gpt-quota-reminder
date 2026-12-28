@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-__version__ = "2.6.14"
+__version__ = "2.6.15"
 import os
 import re
 
@@ -8,6 +8,7 @@ APP_NAME = "GPT/AGY额度"
 REPO_URL = "https://github.com/haruka233/gpt-quota-reminder"
 RELEASES_URL = f"{REPO_URL}/releases"
 VERSION_NOTES: tuple[tuple[str, str], ...] = (
+    ("v2.6.15", "修复任务栏预计见底时间与重置倒计时在长时长（如 6h23m 与 ↻ 22h00m）下间距偏紧的问题，改为按实际像素宽度动态留白并自动防撞。"),
     ("v2.6.14", "任务栏与详情卡片进度条全面升级为 3 段式主题自适应平滑渐变（含柔和顶部高光），覆盖充足、预警耗尽、中等、偏低、危急与静音全部状态。"),
     ("v2.6.13", "精进周额度消耗预测算法：新增多晚作息习惯推断、强制 5h 冷却不衰减周速率保护、5h↔周额度实测比例上限、极低 5h 剩余稳定化与睡眠后滚动窗口模拟。"),
     ("v2.6.12", "新增轻量“检查更新”提示（右键手动 + 每 24 小时静默检查），并修复深色液态/磨砂玻璃在浅色背景上文字发灰看不清的问题。"),

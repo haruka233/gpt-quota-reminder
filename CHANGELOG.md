@@ -1,5 +1,10 @@
 # 版本记录
 
+## [v2.6.15](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.15) · 任务栏倒计时动态间距
+
+- 修复 `taskbar_widget.py` 中预计见底时间（`eta`）右边界写死为 `x_right - 49 * unit` 导致长时长（如 `6h23m` 与 `↻ 22h00m`）贴字的问题。
+- 改为按 `reset` 文案与刷新图标的真实渲染宽度动态定位 `eta`（默认留白 `8px`，极宽文本如 `99.9% / 12h34m / ↻ 23h59m` 自动收紧并省略冗余下降图标，杜绝重叠）。
+
 ## [v2.6.14](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.14) · 渐变进度条升级
 
 - 新增统一 3 段式主题自适应配色 `quota_bar_gradient`：覆盖充足（青→翠绿→薄荷）、预警见底（翠绿→金→亮橙）、中等（琥珀→金黄）、偏低（深橙→亮橙→杏色）、危急（深红→亮红→橙红）与静音（柔和灰阶）全部状态，告别原本部分区间的纯色条。
