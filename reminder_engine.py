@@ -291,8 +291,29 @@ class ReminderEngine:
         tmp.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, self.state_path)
 
+    def _is_stale_idle_entry(self, entry: dict[str, Any], idle_cutoff: float) -> bool:
+        try:
+            touched = float(entry.get("updated_at") or 0.0)
+            if not touched or touched >= idle_cutoff:
+                return False
+            if any(v for k, v in entry.items() if k.startswith("low_") or k in ("reset_soon", "reset_done")):
+                return False
+            if float(entry.get("last_remaining", 100.0)) < 99.95:
+                return False
+            samples = entry.get("samples")
+            if isinstance(samples, list):
+                for pt in samples:
+                    if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                        return False
+                    if float(pt[1]) > 0.05:
+                        return False
+            return True
+        except (TypeError, ValueError):
+            return False
+
     def _prune_old_entries(self, now: float) -> None:
         cutoff = now - 14 * 86400
+        idle_cutoff = now - 6 * 3600
         windows = self.state.get("windows", {})
         for key in list(windows.keys()):
             entry = windows.get(key)
@@ -300,7 +321,7 @@ class ReminderEngine:
                 del windows[key]
                 continue
             touched = float(entry.get("updated_at") or 0.0)
-            if touched and touched < cutoff:
+            if (touched and touched < cutoff) or self._is_stale_idle_entry(entry, idle_cutoff):
                 del windows[key]
         history = self.state.get("history", [])
         if len(history) > 50:
@@ -455,14 +476,15 @@ class ReminderEngine:
         source: str,
     ) -> tuple[AlertEvent | None, bool]:
         dirty = False
-        entry = windows_state.get(state_key)
-        if not isinstance(entry, dict):
-            entry = {"updated_at": ts_now}
-            windows_state[state_key] = entry
-            dirty = True
+        existing_entry = windows_state.get(state_key)
+        existed = isinstance(existing_entry, dict)
+        entry: dict[str, Any] = existing_entry if existed else {"updated_at": ts_now}
 
         # Case 1: Reset time has arrived / elapsed
         if w.reset_elapsed and w.resets_at is not None:
+            if not existed:
+                windows_state[state_key] = entry
+                dirty = True
             if not entry.get("reset_done"):
                 entry["reset_done"] = True
                 entry["updated_at"] = ts_now
@@ -489,6 +511,29 @@ class ReminderEngine:
                     )
             return None, dirty
 
+        # Active window — skip persisting unused rolling windows (0% used, no alert)
+        # so shifting reset timestamps on idle polls cannot bloat state.json.
+        rem = w.raw_remaining_percent
+        reset_str = format_reset_time(w.resets_at, ts_now)
+        mins_left = int(max(1, round((w.seconds_until_reset or 0) / 60))) if w.seconds_until_reset else None
+        unseen_hit = [th for th in self.low_thresholds if rem <= th and not entry.get(f"low_{th}")]
+        would_reset_soon = (
+            w.resets_at is not None
+            and w.seconds_until_reset is not None
+            and 0 < w.seconds_until_reset <= self.reset_soon_seconds
+            and not entry.get("reset_soon")
+        )
+        has_used_seed = bool(
+            seed_samples
+            and any(isinstance(pt, (list, tuple)) and len(pt) == 2 and float(pt[1]) > 0.05 for pt in seed_samples)
+        )
+        if not existed and w.raw_used_percent <= 0.05 and not has_used_seed and not unseen_hit and not would_reset_soon:
+            return None, False
+
+        if not existed:
+            windows_state[state_key] = entry
+            dirty = True
+
         # Seed & track monotonic consumption trend samples for burn-rate prediction
         if self._merge_samples(entry, seed_samples):
             entry["updated_at"] = ts_now
@@ -498,12 +543,7 @@ class ReminderEngine:
             dirty = True
 
         # Case 2: Active window — check low quota thresholds & reset-soon
-        rem = w.raw_remaining_percent
-        reset_str = format_reset_time(w.resets_at, ts_now)
-        mins_left = int(max(1, round((w.seconds_until_reset or 0) / 60))) if w.seconds_until_reset else None
-
         triggered_low: int | None = None
-        unseen_hit = [th for th in self.low_thresholds if rem <= th and not entry.get(f"low_{th}")]
         if unseen_hit:
             triggered_low = min(unseen_hit)
             for th in unseen_hit:
@@ -512,12 +552,7 @@ class ReminderEngine:
             dirty = True
 
         triggered_reset_soon = False
-        if (
-            w.resets_at is not None
-            and w.seconds_until_reset is not None
-            and 0 < w.seconds_until_reset <= self.reset_soon_seconds
-            and not entry.get("reset_soon")
-        ):
+        if would_reset_soon:
             triggered_reset_soon = True
             entry["reset_soon"] = True
             entry["updated_at"] = ts_now

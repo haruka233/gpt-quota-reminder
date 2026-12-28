@@ -457,8 +457,14 @@ def run_doctor(cfg: dict[str, Any]) -> int:
         f"[统计] 今日提醒={stats['today_alerts']}次 | 已追踪周期={stats['tracked_cycles']} | "
         f"最近低额度={stats['last_low_time'] or '无'} | 最近重置={stats['last_reset_time'] or '无'}"
     )
-    chip_lbl, menu_lbl = format_mute_labels(cfg, now)
-    print(f"[提醒] 状态={chip_lbl} ({menu_lbl})")
+    chip_lbl, _menu_lbl = format_mute_labels(cfg, now)
+    if bool(cfg.get("muted", False)):
+        mute_desc = "已永久静音，不会弹出通知"
+    elif is_muted_effective(cfg, now):
+        mute_desc = f"临时静音中（{chip_lbl}）"
+    else:
+        mute_desc = "正常开启（未静音）"
+    print(f"[提醒] 状态={mute_desc}")
 
     mons = list_monitors()
     print(f"[显示] 检测到 {len(mons)} 块显示器 | 系统主题={'浅色' if is_system_light_taskbar() else '深色'}")
@@ -479,8 +485,16 @@ def run_doctor(cfg: dict[str, Any]) -> int:
 
         patch_ok, patch_msg = check_export_patch()
         cli_healthy = bool(agy_cli_res is not None and agy_cli_res.snapshot is not None)
-        heal_note = "（官方 CLI 正常，日常已跳过自动修复）" if cli_healthy else ""
-        print(f"[插件] 导出补丁={'正常' if patch_ok else '需补回'} | {patch_msg}{heal_note}")
+        if patch_ok:
+            patch_status = "正常"
+            heal_note = ""
+        elif cli_healthy:
+            patch_status = "无需处理"
+            heal_note = "（官方 CLI 同步正常，可忽略旧快照导出补丁）"
+        else:
+            patch_status = "需补回"
+            heal_note = ""
+        print(f"[插件] 导出补丁={patch_status} | {patch_msg}{heal_note}")
     except Exception as exc:
         print(f"[插件] 检查跳过: {exc}")
 

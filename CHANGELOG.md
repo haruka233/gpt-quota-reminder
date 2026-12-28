@@ -1,5 +1,10 @@
 # 版本记录
 
+## [v2.6.7](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.7) · 状态存储与自检优化
+
+- 修复空闲滚动窗口（已用 `0%` 且无提醒）每次查询都会在 `state.json` 新建周期记录并反复落盘的问题，并自动清理超过 6 小时的遗留空记录。
+- 优化 `--doctor` 自检报告文案：`[提醒]` 明确显示开启/静音状态，`[插件]` 在官方 CLI 同步正常时标注为“无需处理”。
+
 ## [v2.6.6](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.6) · 服务图标
 
 - 任务栏、悬停卡、详情卡和快捷按钮恢复品牌图标，更新深浅色预览。

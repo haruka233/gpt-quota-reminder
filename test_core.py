@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.6")
+        self.assertEqual(__version__, "2.6.7")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -290,6 +290,85 @@ class TestReminderEngine(unittest.TestCase):
             self.assertEqual([e.kind for e in ev1], ["low_20"])
             ev2 = eng.evaluate(_make_snapshot(85.0, now + 25200, now=now + 100), now=now + 100)
             self.assertEqual([e.kind for e in ev2], ["low_20"])
+
+    def test_rolling_unused_window_does_not_bloat_state_and_prunes_legacy_idle(self) -> None:
+        from agy_cli_reader import parse_agy_cli_usage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "state.json"
+            eng = ReminderEngine(state_path, low_thresholds=[20, 10], reset_soon_minutes=30)
+            base_now = 1_798_420_000.0
+            for i in range(30):
+                t = base_now + i * 120
+                reset_iso = dt.datetime.fromtimestamp(t + 18000, tz=dt.timezone.utc).isoformat().replace("+00:00", "Z")
+                payload = {
+                    "status": "SUCCESS",
+                    "command": {
+                        "name": "usage",
+                        "data": {
+                            "groups": [
+                                {
+                                    "name": "Gemini Models",
+                                    "buckets": [
+                                        {"id": "gemini-5h", "window": "5h", "remaining_fraction": 1.0, "reset_time": reset_iso}
+                                    ],
+                                }
+                            ]
+                        },
+                    },
+                }
+                snap, err = parse_agy_cli_usage(payload, observed_ts=t)
+                self.assertIsNone(err)
+                self.assertEqual(eng.evaluate_agy(snap, now=t), [])
+            self.assertEqual(eng.state["windows"], {})
+            self.assertFalse(state_path.exists())
+
+            # Once consumption begins, the anchored cycle IS tracked
+            used_now = base_now + 30 * 120
+            used_reset = int(used_now + 18000)
+            used_reset_iso = dt.datetime.fromtimestamp(used_reset, tz=dt.timezone.utc).isoformat().replace("+00:00", "Z")
+            used_payload = {
+                "status": "SUCCESS",
+                "command": {
+                    "name": "usage",
+                    "data": {
+                        "groups": [
+                            {
+                                "name": "Gemini Models",
+                                "buckets": [
+                                    {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.993, "reset_time": used_reset_iso}
+                                ],
+                            }
+                        ]
+                    },
+                },
+            }
+            used_snap, err = parse_agy_cli_usage(used_payload, observed_ts=used_now)
+            self.assertIsNone(err)
+            self.assertEqual(eng.evaluate_agy(used_snap, now=used_now), [])
+            self.assertIn(f"agy:gemini:primary:{used_reset}", eng.state["windows"])
+
+            # Unused window that triggers reset_soon IS persisted for dedup
+            soon_reset = used_now + 600
+            evs_soon = eng.evaluate(_make_snapshot(0.0, soon_reset, now=used_now), now=used_now)
+            self.assertEqual([e.kind for e in evs_soon], ["reset_soon"])
+            self.assertEqual(eng.evaluate(_make_snapshot(0.0, soon_reset, now=used_now + 30), now=used_now + 30), [])
+
+            # Legacy idle-only entries older than 6h are pruned while active/alerted ones remain
+            eng.state["windows"]["agy:gemini:primary:old_idle"] = {
+                "updated_at": used_now - 7 * 3600,
+                "samples": [[used_now - 7 * 3600, 0.0]],
+                "last_remaining": 100.0,
+            }
+            eng.state["windows"]["codex:primary:old_used"] = {
+                "updated_at": used_now - 7 * 3600,
+                "samples": [[used_now - 7 * 3600, 12.0]],
+                "last_remaining": 88.0,
+            }
+            eng._prune_old_entries(used_now)
+            self.assertNotIn("agy:gemini:primary:old_idle", eng.state["windows"])
+            self.assertIn("codex:primary:old_used", eng.state["windows"])
+            self.assertIn(f"agy:gemini:primary:{used_reset}", eng.state["windows"])
 
     def test_icon_render(self) -> None:
         for rem, elapsed, muted in ((95, False, False), (45, False, False), (15, False, False), (0, False, False), (100, True, False), (None, False, True)):
