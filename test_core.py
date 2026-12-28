@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.9")
+        self.assertEqual(__version__, "2.6.10")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1711,6 +1711,22 @@ class TestGlass260(unittest.TestCase):
         import material
         with patch.object(material,"_disabled",True):
             self.assertIsNone(material.opening_rim(0,0,(300,220),10,16))
+
+    def test_glass_masks_and_frosted_rim(self):
+        import material
+        mask = material.rounded_mask((160, 100), 12, 16)
+        self.assertEqual(mask.getpixel((0, 0)), 0)
+        self.assertEqual(mask.getpixel((80, 50)), 255)
+        frim = material.frosted_rim((160, 100), 12, 16)
+        self.assertEqual(frim.getpixel((0, 0))[3], 0)
+        self.assertEqual(frim.getpixel((80, 50))[3], 0)
+        self.assertGreater(frim.getpixel((80, 12))[3], 0)
+        bev = material.bevel((160, 100), 12, 16)
+        self.assertEqual(bev.getpixel((0, 0))[3], 0)
+        self.assertEqual(bev.getpixel((80, 50))[3], 0)
+        self.assertGreater(bev.getpixel((80, 12))[3], 0)
+        with patch.object(material, "sample", side_effect=OSError("no dc")):
+            self.assertIsNone(material.sample_backdrop(0, 0, (160, 100), 12, 16))
 
     def test_acceptance_requires_real_reboot(self):
         import acceptance as a

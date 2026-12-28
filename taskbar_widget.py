@@ -945,7 +945,14 @@ class TaskbarStrip:
         self._last_geom = (x, y, w, h)
         self._last_tb_h = tb_h
         img = self.render_image(self._snapshot, self._muted, ts_now, w, h, tb_h)
-        self._glass.render(img, x, y, 0, max(6, round(10*tb_h/48)))
+        self._glass.render(
+            img,
+            x,
+            y,
+            0,
+            max(6, round(10 * tb_h / 48)),
+            show_rim=(self._taskbar_style == "glass" or self._hovered),
+        )
         self.render_count += 1
         return True
 

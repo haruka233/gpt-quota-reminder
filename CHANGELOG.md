@@ -1,5 +1,12 @@
 # 版本记录
 
+## [v2.6.10](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.10) · 修复玻璃皮肤视觉 Bug
+
+- 移除在 Windows 11 上无视 `SetWindowRgn` 圆角裁剪、导致 `frost`（磨砂玻璃）与 `liquid`（液态玻璃）出现直角模糊黑/灰方框的 `SetWindowCompositionAttribute` 调用。
+- 改为严格按 4 倍超采样抗锯齿圆角蒙版裁切的局部背景模糊（磨砂玻璃带细腻颗粒纹理，液态玻璃带通透模糊与圆角裁切 GPU 折射）。
+- 4 倍超采样重写 `liquid` 的 `bevel` 与 `gleam`，新增 `frost` 的 `frosted_rim` 细边；修复原 1 倍锯齿圆弧与内层半径错位问题。
+- 恢复两种玻璃皮肤的柔和外阴影（并挖空卡片内部阴影以免发脏），且透明未悬停的任务栏条不再叠加硬边高光框。
+
 ## [v2.6.9](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.9) · 右键菜单版本详情
 
 - 右键菜单新增“关于与版本（v2.6.9）”子菜单，直接显示当前版本号。

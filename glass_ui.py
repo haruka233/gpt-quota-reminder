@@ -286,10 +286,12 @@ def draw_shadow_rounded_rect(
     scale: int = 2,
 ) -> Image.Image:
     """Return a cached 2x-supersampled frosted glass card canvas with soft rounded ambient shadow."""
-    if material.mode != "classic" and material.enabled():
-        fill = (*fill[:3], max(117, fill[3] - (61 if material.mode == "liquid" else 30)))
-        shadow_alpha = 0
-    key = (width, height, pad, radius, fill, border, shadow_alpha, shadow_blur, scale)
+    cur_mode = material.mode if material.enabled() else "classic"
+    if cur_mode == "liquid":
+        fill = (*fill[:3], max(96, fill[3] - 74))
+    elif cur_mode == "frost":
+        fill = (*fill[:3], max(124, fill[3] - 46))
+    key = (width, height, pad, radius, fill, border, shadow_alpha, shadow_blur, scale, cur_mode)
     cached = _shadow_base_cache.get(key)
     if cached is not None:
         _shadow_base_cache.move_to_end(key)
@@ -309,6 +311,11 @@ def draw_shadow_rounded_rect(
             fill=(15, 23, 42, shadow_alpha),
         )
         shadow = shadow.filter(ImageFilter.GaussianBlur(radius=shadow_blur * scale))
+        if cur_mode != "classic":
+            # Punch out the card interior so the ambient shadow never muddies translucent glass
+            hole = Image.new("L", (sw, sh), 0)
+            ImageDraw.Draw(hole).rounded_rectangle((sp, sp, sw - sp - 1, sh - sp - 1), radius=sr, fill=255)
+            shadow.putalpha(ImageChops.subtract(shadow.getchannel("A"), hole))
         base = Image.alpha_composite(base, shadow)
 
     layer = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
@@ -626,12 +633,14 @@ class LayeredGlassWindow:
         self._wndproc_ref = WNDPROC(self._wnd_proc)
         self.hwnd: int = 0
         self._create_window()
-        self._material_key = self._base = self._rim = self._spot = None
+        self._material_key = self._base = self._rim = self._backdrop = self._spot = None
         self._slide = None
         self._last_spot = None
         self._accent = self.animating = False
+        self._show_rim = True
         self._pad, self._radius = 0, 10
         self._strip = class_name == "GPTQuotaTaskbarGlassWnd"
+        self._is_card = class_name == "GPTQuotaGlassCardWnd"
         material.windows.add(self)
 
     def _create_window(self) -> None:
@@ -669,39 +678,52 @@ class LayeredGlassWindow:
         )
         self.hwnd = int(hwnd) if hwnd else 0
 
-    def render(self, image: Image.Image, x: int, y: int, pad=0, radius=10) -> None:
-        key = (image.size,pad,radius,material.mode)
+    def render(self, image: Image.Image, x: int, y: int, pad=0, radius=10, show_rim: bool = True) -> None:
+        key = (image.size, pad, radius, material.mode)
+        self._show_rim = bool(show_rim)
         if key != self._material_key:
-            self._pad, self._radius = pad,radius
-            self._slide = self._rim = None
+            self._pad, self._radius = pad, radius
+            self._slide = self._rim = self._backdrop = None
             self.animating = False
             self._material_key = key
-            self._accent = material.native(self.hwnd,image.size,pad,radius,
+            self._accent = material.native(self.hwnd, image.size, pad, radius,
                                            material.mode != "classic" and material.enabled())
         self._base = image
-        self._x,self._y = x,y
+        self._x, self._y = x, y
         self._paint()
 
     def _paint(self, fade=0.0, lift=0):
         frame = self._base
-        if self._accent and material.mode == "liquid":
-            frame = frame.copy()
-            if self._rim is not None and fade > 0:
-                rim = self._rim.copy()
-                rim.putalpha(rim.getchannel("A").point(lambda a: round(a*fade)))
-                frame.alpha_composite(rim)
-            frame.alpha_composite(material.bevel(frame.size,self._pad,self._radius))
-            if self._slide and fade > 0:
-                a,b = self._slide
-                x1,x2 = (round(t+(s-t)*fade**3) for s,t in ((a.x1,b.x1),(a.x2,b.x2)))
-                glow = Image.new("RGBA",(x2-x1+1,b.y2-b.y1+1))
-                ImageDraw.Draw(glow).rounded_rectangle((0,1,x2-x1,b.y2-b.y1-1),6,
-                    fill=(147,204,255,round(75*fade)),outline=(255,255,255,round(202*fade)))
-                frame.alpha_composite(glow,(x1,b.y1))
-            if self._spot:
-                material.gleam(frame,self._pad,self._radius,self._spot)
+        if self._accent and material.mode in ("frost", "liquid"):
+            if self._backdrop is not None and self._backdrop.size == self._base.size:
+                frame = self._backdrop.copy()
+                frame.alpha_composite(self._base)
+            else:
+                frame = self._base.copy()
+            if material.mode == "liquid":
+                if self._rim is not None and fade > 0:
+                    rim = self._rim.copy()
+                    rim.putalpha(rim.getchannel("A").point(lambda a: round(a * fade)))
+                    frame.alpha_composite(rim)
+                if self._show_rim:
+                    frame.alpha_composite(material.bevel(frame.size, self._pad, self._radius))
+                if self._slide and fade > 0:
+                    a, b = self._slide
+                    x1, x2 = (round(t + (s - t) * fade**3) for s, t in ((a.x1, b.x1), (a.x2, b.x2)))
+                    glow = Image.new("RGBA", (x2 - x1 + 1, b.y2 - b.y1 + 1))
+                    ImageDraw.Draw(glow).rounded_rectangle(
+                        (0, 1, x2 - x1, b.y2 - b.y1 - 1),
+                        6,
+                        fill=(147, 204, 255, round(75 * fade)),
+                        outline=(255, 255, 255, round(202 * fade)),
+                    )
+                    frame.alpha_composite(glow, (x1, b.y1))
+                if self._spot and self._show_rim:
+                    material.gleam(frame, self._pad, self._radius, self._spot)
+            elif self._show_rim:
+                frame.alpha_composite(material.frosted_rim(frame.size, self._pad, self._radius))
         target_y = self._y
-        self._upload(frame,self._x,target_y+lift)
+        self._upload(frame, self._x, target_y + lift)
         self._y = target_y
 
     def slide(self, a, b):
@@ -771,9 +793,9 @@ class LayeredGlassWindow:
             _user32.ReleaseDC(None, screen_dc)
 
     def move(self, x: int, y: int) -> None:
-        if self.animating:
+        if self.animating or self._backdrop is not None:
             self.animating = False
-            self._slide = self._rim = None
+            self._slide = self._rim = self._backdrop = None
             self._paint()
         self._x, self._y = int(x), int(y)
         if self.hwnd:
@@ -782,8 +804,18 @@ class LayeredGlassWindow:
     def set_visible(self, visible: bool, topmost: bool | None = None) -> None:
         if not visible:
             self.animating = False
-            self._slide = self._rim = self._spot = self._last_spot = None
+            self._slide = self._rim = self._backdrop = self._spot = self._last_spot = None
         elif not self._visible and self._base is not None:
+            if self._accent and material.mode in ("frost", "liquid") and self._is_card:
+                self._backdrop = material.sample_backdrop(
+                    self._x,
+                    self._y,
+                    self._base.size,
+                    self._pad,
+                    self._radius,
+                    blur_radius=13.0 if material.mode == "frost" else 9.0,
+                    add_grain=(material.mode == "frost"),
+                )
             if self._accent and material.mode == "liquid" and not self._strip:
                 animate = ctypes.c_int()
                 if _user32.SystemParametersInfoW(0x1042,0,ctypes.byref(animate),0) and animate.value:
