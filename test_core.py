@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.15")
+        self.assertEqual(__version__, "2.7.1")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1727,6 +1727,12 @@ class TestGlass260(unittest.TestCase):
         self.assertGreater(bev.getpixel((80, 12))[3], 0)
         with patch.object(material, "sample", side_effect=OSError("no dc")):
             self.assertIsNone(material.sample_backdrop(0, 0, (160, 100), 12, 16))
+        sheen = material.liquid_sheen((160, 100), 12, 16, light=True)
+        self.assertEqual(sheen.getpixel((0, 0))[3], 0)
+        self.assertGreater(sheen.getpixel((80, 16))[3], 0)
+        tbev = material.glass_tile_bevel(120, 48, 12, light=True, hovered=False)
+        self.assertEqual(tbev.size, (120, 48))
+        self.assertGreater(tbev.getpixel((60, 0))[3], 0)
 
     def test_tooltip_cursor_follow_and_animation_easing(self):
         from glass_ui import GlassTooltip, draw_shadow_rounded_rect

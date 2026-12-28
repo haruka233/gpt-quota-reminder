@@ -85,13 +85,14 @@ def _fmt_age(seconds: float) -> str:
 def _palette(light: bool, opacity: float) -> dict[str, tuple[int, int, int, int]]:
     op = max(0.35, min(0.96, float(opacity)))
     card_a = int(round(255 * op))
-    tile_a = int(round(255 * (0.58 if light else 0.085)))
+    is_liquid = (material.mode == "liquid" and material.enabled())
+    tile_a = int(round(255 * ((0.24 if is_liquid else 0.58) if light else (0.055 if is_liquid else 0.085))))
     if light:
         return {
             "card_fill": (248, 250, 254, card_a),
-            "card_border": (255, 255, 255, 232),
+            "card_border": (255, 255, 255, 245 if is_liquid else 232),
             "tile_fill": (255, 255, 255, tile_a),
-            "tile_border": (255, 255, 255, 210),
+            "tile_border": (255, 255, 255, 235 if is_liquid else 210),
             "track": (15, 23, 42, 24),
             "text": (15, 23, 42, 255),
             "muted": (71, 85, 105, 240),
@@ -106,9 +107,9 @@ def _palette(light: bool, opacity: float) -> dict[str, tuple[int, int, int, int]
         }
     return {
         "card_fill": (18, 22, 32, max(175, card_a)),
-        "card_border": (255, 255, 255, 52),
+        "card_border": (255, 255, 255, 118 if is_liquid else 52),
         "tile_fill": (255, 255, 255, tile_a),
-        "tile_border": (255, 255, 255, 34),
+        "tile_border": (255, 255, 255, 72 if is_liquid else 34),
         "track": (255, 255, 255, 38),
         "text": (248, 250, 252, 255),
         "muted": (218, 226, 238, 250),
@@ -907,12 +908,17 @@ class FloatingWidget:
             tile_h = int(round(64 * scale))
             tile_gap = int(round(8 * scale))
 
+        is_liquid_card = (material.mode == "liquid" and material.enabled())
+        tile_r_ss = int(round(11 * scale * ss))
         for idx in range(2):
             ty1 = tile_y + idx * (tile_h + tile_gap)
             ty2 = ty1 + tile_h
             tile_rects.append(HitRect(f"tile_{idx}", left, ty1, right, ty2))
             is_ht = self._hovered_tile == idx
-            if is_ht:
+            if is_liquid_card:
+                tfill = (255, 255, 255, (104 if light else 46) if is_ht else (68 if light else 22))
+                tborder = (255, 255, 255, 235 if is_ht else 196) if light else (255, 255, 255, 118 if is_ht else 72)
+            elif is_ht:
                 tfill = (255, 255, 255, 214 if light else 46)
                 tborder = (15, 23, 42, 42) if light else (255, 255, 255, 76)
             else:
@@ -920,11 +926,16 @@ class FloatingWidget:
                 tborder = (15, 23, 42, 16) if light else (255, 255, 255, 34)
             od.rounded_rectangle(
                 (left * ss, ty1 * ss, right * ss, ty2 * ss),
-                radius=int(round(11 * scale * ss)),
+                radius=tile_r_ss,
                 fill=tfill,
                 outline=tborder,
                 width=max(1, ss // 2 if not is_ht else int(round(0.8 * ss))),
             )
+            if is_liquid_card:
+                ov.alpha_composite(
+                    material.glass_tile_bevel((right - left) * ss, (ty2 - ty1) * ss, tile_r_ss, light=light, hovered=is_ht),
+                    (left * ss, ty1 * ss),
+                )
 
         agy_sec_y = 0
         agy_area_y = 0
@@ -987,8 +998,8 @@ class FloatingWidget:
                     tbb = od.textbbox((0, 0), tlbl, font=f_tab_m)
                     tab_widths.append(max(int(round(30 * scale)), int(round((tbb[2] - tbb[0]) / ss)) + int(round(11 * scale))))
                 seg_x2 = tab_x0 + seg_pad * 2 + sum(tab_widths) + seg_gap * max(0, len(tab_widths) - 1)
-                track_fill = (15, 23, 42, 14) if light else (255, 255, 255, 16)
-                track_bd = (15, 23, 42, 16) if light else (255, 255, 255, 24)
+                track_fill = (15, 23, 42, 18 if is_liquid_card else 14) if light else (255, 255, 255, 22 if is_liquid_card else 16)
+                track_bd = (255, 255, 255, 165 if is_liquid_card else 16) if light else (255, 255, 255, 62 if is_liquid_card else 24)
                 od.rounded_rectangle(
                     (tab_x0 * ss, seg_y1 * ss, seg_x2 * ss, seg_y2 * ss),
                     radius=int(round(6 * scale * ss)),
@@ -997,8 +1008,8 @@ class FloatingWidget:
                     width=max(1, ss // 2),
                 )
                 tab_x = tab_x0 + seg_pad
-                tab_active_bg = (255, 255, 255, 242) if light else (255, 255, 255, 52)
-                tab_active_bd = (15, 23, 42, 24) if light else (255, 255, 255, 76)
+                tab_active_bg = (255, 255, 255, 168 if is_liquid_card else 242) if light else (255, 255, 255, 68 if is_liquid_card else 52)
+                tab_active_bd = (255, 255, 255, 235 if is_liquid_card else 24) if light else (255, 255, 255, 132 if is_liquid_card else 76)
                 for (cmd, tlbl, is_act), tw_px in zip(tab_defs, tab_widths):
                     tx1, tx2 = tab_x, tab_x + tw_px
                     tab_x = tx2 + seg_gap
@@ -1012,6 +1023,12 @@ class FloatingWidget:
                             outline=tab_active_bd,
                             width=max(1, ss // 2),
                         )
+                        if is_liquid_card:
+                            ov.alpha_composite(
+                                material.glass_tile_bevel((tx2 - tx1) * ss, (tab_y2 - tab_y1) * ss,
+                                                          int(round(4.5 * scale * ss)), light=light, hovered=is_hov),
+                                (tx1 * ss, tab_y1 * ss),
+                            )
                     elif is_hov:
                         od.rounded_rectangle(
                             (tx1 * ss, tab_y1 * ss, tx2 * ss, tab_y2 * ss),
@@ -1039,29 +1056,47 @@ class FloatingWidget:
                         tile_idx = 2 + gi
                         tile_rects.append(HitRect(f"agy_{gi}", gx1, gy1, gx2, gy2))
                         is_ht = self._hovered_tile == tile_idx
-                        tfill = (255, 255, 255, 214 if light else 46) if is_ht else (255, 255, 255, 182 if light else 26)
-                        tborder = ((15, 23, 42, 42) if light else (255, 255, 255, 76)) if is_ht else ((15, 23, 42, 16) if light else (255, 255, 255, 34))
+                        if is_liquid_card:
+                            tfill = (255, 255, 255, (104 if light else 46) if is_ht else (68 if light else 22))
+                            tborder = (255, 255, 255, 235 if is_ht else 196) if light else (255, 255, 255, 118 if is_ht else 72)
+                        else:
+                            tfill = (255, 255, 255, 214 if light else 46) if is_ht else (255, 255, 255, 182 if light else 26)
+                            tborder = ((15, 23, 42, 42) if light else (255, 255, 255, 76)) if is_ht else ((15, 23, 42, 16) if light else (255, 255, 255, 34))
                         od.rounded_rectangle(
                             (gx1 * ss, gy1 * ss, gx2 * ss, gy2 * ss),
-                            radius=int(round(11 * scale * ss)),
+                            radius=tile_r_ss,
                             fill=tfill,
                             outline=tborder,
                             width=max(1, ss // 2 if not is_ht else int(round(0.8 * ss))),
                         )
+                        if is_liquid_card:
+                            ov.alpha_composite(
+                                material.glass_tile_bevel((gx2 - gx1) * ss, (gy2 - gy1) * ss, tile_r_ss, light=light, hovered=is_ht),
+                                (gx1 * ss, gy1 * ss),
+                            )
                         agy_group_boxes.append((g, gx1, gy1, gx2, gy2))
                 else:
                     agy_area_h = int(round(114 * scale))
                     tile_rects.append(HitRect("agy_single", left, agy_area_y, right, agy_area_y + agy_area_h))
                     is_ht = self._hovered_tile == 2
-                    tfill = (255, 255, 255, 214 if light else 46) if is_ht else (255, 255, 255, 182 if light else 26)
-                    tborder = ((15, 23, 42, 42) if light else (255, 255, 255, 76)) if is_ht else ((15, 23, 42, 16) if light else (255, 255, 255, 34))
+                    if is_liquid_card:
+                        tfill = (255, 255, 255, (104 if light else 46) if is_ht else (68 if light else 22))
+                        tborder = (255, 255, 255, 235 if is_ht else 196) if light else (255, 255, 255, 118 if is_ht else 72)
+                    else:
+                        tfill = (255, 255, 255, 214 if light else 46) if is_ht else (255, 255, 255, 182 if light else 26)
+                        tborder = ((15, 23, 42, 42) if light else (255, 255, 255, 76)) if is_ht else ((15, 23, 42, 16) if light else (255, 255, 255, 34))
                     od.rounded_rectangle(
                         (left * ss, agy_area_y * ss, right * ss, (agy_area_y + agy_area_h) * ss),
-                        radius=int(round(11 * scale * ss)),
+                        radius=tile_r_ss,
                         fill=tfill,
                         outline=tborder,
                         width=max(1, ss // 2 if not is_ht else int(round(0.8 * ss))),
                     )
+                    if is_liquid_card:
+                        ov.alpha_composite(
+                            material.glass_tile_bevel((right - left) * ss, agy_area_h * ss, tile_r_ss, light=light, hovered=is_ht),
+                            (left * ss, agy_area_y * ss),
+                        )
                     inner_div_y = (agy_area_y + int(round(57 * scale))) * ss
                     od.line(
                         ((left + int(round(12 * scale))) * ss, inner_div_y, (right - int(round(12 * scale))) * ss, inner_div_y),
@@ -1120,13 +1155,13 @@ class FloatingWidget:
                 hits.append(HitRect(cmd, cx1, chip_y1, cx2, chip_y2))
                 if self._hovered_btn == cmd:
                     bg_c = pal["btn_hover"]
-                    bd_c = (15, 23, 42, 34) if light else (255, 255, 255, 62)
+                    bd_c = (255, 255, 255, 220) if (is_liquid_card and light) else ((15, 23, 42, 34) if light else (255, 255, 255, 92 if is_liquid_card else 62))
                 elif cmd in ("open_codex", "open_antigravity"):
-                    bg_c = pal["chip_bg"]
-                    bd_c = (15, 23, 42, 18) if light else (255, 255, 255, 34)
+                    bg_c = (255, 255, 255, 86 if light else 28) if is_liquid_card else pal["chip_bg"]
+                    bd_c = (255, 255, 255, 200 if is_liquid_card else 18) if light else (255, 255, 255, 82 if is_liquid_card else 34)
                 else:
-                    bg_c = pal["chip_bg"]
-                    bd_c = None
+                    bg_c = (255, 255, 255, 74 if light else 26) if is_liquid_card else pal["chip_bg"]
+                    bd_c = ((255, 255, 255, 178) if light else (255, 255, 255, 64)) if is_liquid_card else None
                 od.rounded_rectangle(
                     (cx1 * ss, chip_y1 * ss, cx2 * ss, chip_y2 * ss),
                     radius=int(round(6 * scale * ss)),
@@ -1134,6 +1169,12 @@ class FloatingWidget:
                     outline=bd_c,
                     width=max(1, ss // 2) if bd_c else 0,
                 )
+                if is_liquid_card:
+                    ov.alpha_composite(
+                        material.glass_tile_bevel((cx2 - cx1) * ss, (chip_y2 - chip_y1) * ss,
+                                                  int(round(6 * scale * ss)), light=light, hovered=(self._hovered_btn == cmd)),
+                        (cx1 * ss, chip_y1 * ss),
+                    )
                 chip_draw_info.append((cmd, label, cx1, cx2, fg))
 
         if div_x is not None:

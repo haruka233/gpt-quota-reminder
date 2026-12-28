@@ -17,15 +17,39 @@ void main(uint3 pos : SV_DispatchThreadID) {
     float2 q=abs(p)-(halfSize-pad-radius);
     float2 v=max(q,0);
     float depth=radius-length(v)-min(max(q.x,q.y),0);
-    float band=max(5.0, radius*0.75);
+    float band=max(14.0, radius*1.12);
     if (depth<0 || depth>=band) {dst[i]=0;return;}
     float2 normal=sign(p)*(length(v)>0.001 ? normalize(v) :
                    (q.x>q.y ? float2(1,0) : float2(0,1)));
-    float f=saturate(1-depth/band);
-    float2 offset=normal*band*(1.45*f*f-0.2*f);
-    int2 uv=int2(clamp(float2(pos.xy)-offset,0,float2(w-1,h-1)));
-    uint color=src[4+uv.y*w+uv.x]&0x00ffffff;
-    dst[i]=color | (uint(192*f*(1.0-smoothstep(0.75,1.0,f)))<<24);
+    float f=saturate(1.0-depth/band);
+    // Strong plano-convex meniscus refraction bending wallpaper lines around the curved glass bezel
+    float curve=2.35*f*f*f+0.35*f*f;
+    float maxPull=band*0.92;
+    int2 uvR=int2(clamp(float2(pos.xy)-normal*maxPull*(curve*0.78),0,float2(w-1,h-1)));
+    int2 uvG=int2(clamp(float2(pos.xy)-normal*maxPull*(curve*1.00),0,float2(w-1,h-1)));
+    int2 uvB=int2(clamp(float2(pos.xy)-normal*maxPull*(curve*1.24),0,float2(w-1,h-1)));
+    uint cR=src[4+uvR.y*w+uvR.x];
+    uint cG=src[4+uvG.y*w+uvG.x];
+    uint cB=src[4+uvB.y*w+uvB.x];
+    float r=float(cR&0xffu)/255.0;
+    float g=float((cG>>8)&0xffu)/255.0;
+    float b=float((cB>>16)&0xffu)/255.0;
+    // Total Internal Reflection (TIR) subtle dark optical trough just inside the outer glass lip
+    float tir=exp(-pow((depth-4.2)/2.1,2.0));
+    float darkMul=1.0-0.22*tir;
+    // Razor-sharp outer specular catchlight + opposite ice-cyan bounce
+    float specTL=pow(saturate(dot(-normal, normalize(float2(0.70, 0.71)))), 2.6);
+    float specBR=pow(saturate(dot(normal, normalize(float2(0.70, 0.71)))), 2.6);
+    float lip=exp(-pow((depth-1.4)/1.25,2.0));
+    float innerRim=exp(-pow((depth-7.5)/2.2,2.0))*0.28;
+    float sheen=lip*(0.30+0.68*specTL+0.50*specBR)+innerRim*(0.35+0.65*specTL);
+    r=saturate(r*darkMul*1.08+sheen*0.98+specBR*lip*0.08);
+    g=saturate(g*darkMul*1.10+sheen*1.00+specBR*lip*0.18);
+    b=saturate(b*darkMul*1.14+sheen*1.08+specBR*lip*0.30);
+    float innerFade=smoothstep(0.0,0.42,f);
+    float edgeFade=1.0-smoothstep(0.92,1.0,f);
+    float alpha=saturate((0.92*pow(f,0.68)+0.32*lip+0.12*tir)*innerFade*edgeFade);
+    dst[i]=(uint(r*255.0)) | (uint(g*255.0)<<8) | (uint(b*255.0)<<16) | (uint(alpha*255.0)<<24);
 }
 """
 

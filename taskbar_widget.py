@@ -714,15 +714,26 @@ class TaskbarStrip:
         img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
 
-        if self._taskbar_style == "glass" or self._hovered:
+        is_liquid = (material.mode == "liquid" and material.enabled())
+        if self._taskbar_style == "glass" or self._hovered or is_liquid:
             if light:
-                fill = (255, 255, 255, 148 if self._hovered else 78)
-                border = (255, 255, 255, 228 if self._hovered else 135)
-                outer_ring = (15, 23, 42, 22) if self._hovered else None
+                if is_liquid and self._taskbar_style != "glass" and not self._hovered:
+                    fill = (255, 255, 255, 24)
+                    border = (255, 255, 255, 208)
+                    outer_ring = (15, 23, 42, 30)
+                else:
+                    fill = (255, 255, 255, (64 if is_liquid else 148) if self._hovered else (42 if is_liquid else 78))
+                    border = (255, 255, 255, 245 if is_liquid else (228 if self._hovered else 135))
+                    outer_ring = (15, 23, 42, 34 if is_liquid else 22) if (self._hovered or is_liquid) else None
             else:
-                fill = (18, 24, 36, 192 if self._hovered else 172)
-                border = (255, 255, 255, 118 if self._hovered else 68)
-                outer_ring = (255, 255, 255, 22) if self._hovered else None
+                if is_liquid and self._taskbar_style != "glass" and not self._hovered:
+                    fill = (18, 24, 36, 86)
+                    border = (255, 255, 255, 165)
+                    outer_ring = (255, 255, 255, 28)
+                else:
+                    fill = (18, 24, 36, (128 if is_liquid else 192) if self._hovered else (106 if is_liquid else 172))
+                    border = (255, 255, 255, 190 if is_liquid else (118 if self._hovered else 68))
+                    outer_ring = (255, 255, 255, 34 if is_liquid else 22) if (self._hovered or is_liquid) else None
             rad_px = max(6 * ss, int(round(10 * scale * ss)))
             if outer_ring is not None:
                 d.rounded_rectangle(
@@ -746,7 +757,7 @@ class TaskbarStrip:
                 fill=(255, 255, 255, 1) if light else (0, 0, 0, 1),
             )
 
-        strong = self._taskbar_style == "glass" or self._hovered
+        strong = self._taskbar_style == "glass" or self._hovered or is_liquid
         img.alpha_composite(liquid_surface(img.size, ss if strong else 0,
                                           max(6 * ss, round(10 * scale * ss)), ss, light, strong))
         if light:
@@ -950,6 +961,7 @@ class TaskbarStrip:
             tb_h,
             light,
             self._taskbar_style,
+            material.mode,
             self._show_bars,
             self._show_agy,
             self._agy_active_group,
@@ -971,7 +983,7 @@ class TaskbarStrip:
             y,
             0,
             max(6, round(10 * tb_h / 48)),
-            show_rim=(self._taskbar_style == "glass" or self._hovered),
+            show_rim=(self._taskbar_style == "glass" or self._hovered or material.mode == "liquid"),
         )
         self.render_count += 1
         return True

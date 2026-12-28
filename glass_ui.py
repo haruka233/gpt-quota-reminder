@@ -291,11 +291,11 @@ def draw_shadow_rounded_rect(
     is_dark = fill[0] < 120
     if cur_mode == "liquid":
         if is_dark:
-            floor = max(198, int(min_glass_alpha or 0))
-            fill = (*fill[:3], max(floor, fill[3] - 18))
+            floor = 198 if min_glass_alpha is None else int(min_glass_alpha)
+            fill = (*fill[:3], max(floor, fill[3] - (32 if min_glass_alpha is None else 82)))
         else:
-            floor = 96 if min_glass_alpha is None else int(min_glass_alpha)
-            fill = (*fill[:3], max(floor, fill[3] - 74))
+            floor = 38 if min_glass_alpha is None else int(min_glass_alpha)
+            fill = (*fill[:3], max(floor, fill[3] - 155))
     elif cur_mode == "frost":
         if is_dark:
             floor = max(206, int(min_glass_alpha or 0))
@@ -711,7 +711,7 @@ class LayeredGlassWindow:
         self._wndproc_ref = WNDPROC(self._wnd_proc)
         self.hwnd: int = 0
         self._create_window()
-        self._material_key = self._base = self._rim = self._backdrop = self._spot = None
+        self._material_key = self._base = self._rim = self._persistent_rim = self._backdrop = self._spot = None
         self._composed = None
         self._slide = None
         self._last_spot = None
@@ -774,7 +774,7 @@ class LayeredGlassWindow:
         self._show_rim = bool(show_rim)
         if key != self._material_key:
             self._pad, self._radius = pad, radius
-            self._slide = self._rim = self._backdrop = None
+            self._slide = self._rim = self._persistent_rim = self._backdrop = None
             self.animating = False
             self._material_key = key
             self._accent = material.native(self.hwnd, image.size, pad, radius,
@@ -800,7 +800,18 @@ class LayeredGlassWindow:
                     rim = self._rim.copy()
                     rim.putalpha(rim.getchannel("A").point(lambda a: round(a * fade)))
                     frame.alpha_composite(rim)
+                elif self._persistent_rim is not None and self._persistent_rim.size == frame.size:
+                    frame.alpha_composite(self._persistent_rim)
                 if self._show_rim:
+                    is_light_base = True
+                    try:
+                        cx, cy = frame.size[0] // 2, frame.size[1] // 2
+                        px = self._base.getpixel((cx, cy))
+                        if len(px) >= 4 and px[3] > 20:
+                            is_light_base = (0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2]) > 140
+                    except Exception:
+                        pass
+                    frame.alpha_composite(material.liquid_sheen(frame.size, self._pad, self._radius, light=is_light_base))
                     frame.alpha_composite(material.bevel(frame.size, self._pad, self._radius))
                 if self._slide and fade > 0:
                     a, b = self._slide
@@ -871,7 +882,7 @@ class LayeredGlassWindow:
                 self._visible = False
                 self._follow_active = False
                 self._open_anim = False
-                self._slide = self._rim = self._backdrop = self._spot = self._last_spot = None
+                self._slide = self._rim = self._persistent_rim = self._backdrop = self._spot = self._last_spot = None
                 if self.hwnd:
                     _user32.ShowWindow(self.hwnd, SW_HIDE)
             self._update_anim_flag()
@@ -912,8 +923,13 @@ class LayeredGlassWindow:
                 self._paint(1.0 - t * t, lift, alpha)
             if t >= 1.0:
                 self._open_anim = False
+                if self._rim is not None and material.mode == "liquid" and (self._is_card or self._is_tooltip):
+                    # Keep computed GPU optical refraction lens alive while card/tooltip stays open
+                    self._persistent_rim = self._rim
                 self._rim = None
                 self._cur_alpha = 255
+                if self._persistent_rim is not None:
+                    self._paint(0.0, 0, 255)
         elif moved_x and self.hwnd:
             _user32.SetWindowPos(self.hwnd, 0, self._x, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)
 
@@ -967,9 +983,9 @@ class LayeredGlassWindow:
             _user32.ReleaseDC(None, screen_dc)
 
     def move(self, x: int, y: int) -> None:
-        if self.animating or self._backdrop is not None:
+        if self.animating or self._backdrop is not None or self._persistent_rim is not None:
             self._open_anim = self._hiding = self._follow_active = False
-            self._slide = self._rim = self._backdrop = None
+            self._slide = self._rim = self._persistent_rim = self._backdrop = None
             self._update_anim_flag()
             self._paint()
         self._x, self._y = int(x), int(y)
@@ -989,25 +1005,29 @@ class LayeredGlassWindow:
                 self._update_anim_flag()
                 return
             self._hiding = False
-            self._backdrop = self._spot = self._last_spot = None
+            self._persistent_rim = self._backdrop = self._spot = self._last_spot = None
             self._update_anim_flag()
         else:
             was_hiding = self._hiding
             self._hiding = False
             if (not self._visible or was_hiding) and self._base is not None:
-                if self._accent and material.mode in ("frost", "liquid") and self._is_card:
+                if self._accent and material.mode in ("frost", "liquid") and (self._is_card or self._is_tooltip):
+                    is_liq = material.mode == "liquid"
                     self._backdrop = material.sample_backdrop(
                         self._x,
                         self._y,
                         self._base.size,
                         self._pad,
                         self._radius,
-                        blur_radius=13.0 if material.mode == "frost" else 9.0,
-                        add_grain=(material.mode == "frost"),
+                        blur_radius=(2.8 if self._is_card else 4.0) if is_liq else 13.0,
+                        add_grain=(not is_liq),
+                        liquid_lens=is_liq,
                     )
+                if self._accent and material.mode == "liquid" and (self._is_card or self._is_tooltip):
+                    self._persistent_rim = material.opening_rim(self._x, self._y, self._base.size, self._pad, self._radius)
                 if not self._strip and self._system_anim_enabled():
-                    if self._accent and material.mode == "liquid" and self._is_card:
-                        self._rim = material.opening_rim(self._x, self._y, self._base.size, self._pad, self._radius)
+                    if self._accent and material.mode == "liquid" and (self._is_card or self._is_tooltip):
+                        self._rim = self._persistent_rim
                     self._open_dur = 0.18 if self._is_tooltip else 0.22
                     self._open_lift = 8 if self._is_tooltip else 10
                     self._start = time.monotonic()
@@ -1311,13 +1331,14 @@ class GlassTooltip:
         w = inner_w + pad_x * 2 + pad * 2
         h = inner_h + pad_y * 2 + pad * 2
 
-        fill = (250, 252, 255, 232) if light else (20, 24, 34, 232)
-        border = (255, 255, 255, 242) if light else (255, 255, 255, 54)
+        is_liq = (material.mode == "liquid" and material.enabled())
+        fill = (248, 250, 255, 204 if is_liq else 232) if light else (18, 22, 32, 232)
+        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 118 if is_liq else 54)
         fg = (15, 23, 42, 255) if light else (241, 245, 249, 255)
-        muted_fg = (71, 85, 105, 235) if light else (148, 163, 184, 230)
-        badge_bg = (59, 130, 246, 30) if light else (96, 165, 250, 48)
+        muted_fg = (51, 65, 85, 245) if (light and is_liq) else ((71, 85, 105, 235) if light else (148, 163, 184, 230))
+        badge_bg = (59, 130, 246, 36 if is_liq else 30) if light else (96, 165, 250, 52 if is_liq else 48)
         badge_fg = (29, 78, 216, 255) if light else (147, 197, 253, 255)
-        div_c = (15, 23, 42, 22) if light else (255, 255, 255, 30)
+        div_c = (15, 23, 42, 24 if is_liq else 22) if light else (255, 255, 255, 34 if is_liq else 30)
 
         img = draw_shadow_rounded_rect(
             w,
@@ -1329,7 +1350,7 @@ class GlassTooltip:
             shadow_alpha=46 if light else 96,
             shadow_blur=5,
             scale=ss,
-            min_glass_alpha=202 if material.mode == "liquid" else 216,
+            min_glass_alpha=(52 if light else 148) if is_liq else 216,
         )
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
@@ -1449,25 +1470,27 @@ class GlassTooltip:
                 if rw > max_row_w:
                     max_row_w = rw
 
+        is_liq = (material.mode == "liquid" and material.enabled())
         inner_w = max(int(round(268 * scale)), int(round(max(max_head_w, max_row_w) / ss)))
         row_h = int(round(19 * scale))
         head_h = int(round(19 * scale))
         div_gap = int(round(8 * scale))
-        sec_gap = int(round(7 * scale))
+        sec_gap = int(round((10 if is_liq else 7) * scale))
+        sec_pad_y = int(round(4 * scale)) if is_liq else 0
         inner_h = 0
         for idx, (_st, _sb, s_rows) in enumerate(sections):
             if idx > 0:
-                inner_h += sec_gap + int(round(7 * scale))
-            inner_h += head_h + (div_gap + len(s_rows) * row_h if s_rows else 0)
+                inner_h += sec_gap + (0 if is_liq else int(round(7 * scale)))
+            inner_h += head_h + (div_gap + len(s_rows) * row_h if s_rows else 0) + sec_pad_y * 2
 
         w = inner_w + pad_x * 2 + pad * 2
         h = inner_h + pad_y * 2 + pad * 2
 
-        fill = (250, 252, 255, 234) if light else (20, 24, 34, 234)
-        border = (255, 255, 255, 242) if light else (255, 255, 255, 54)
+        fill = (248, 250, 255, 198 if is_liq else 234) if light else (18, 22, 32, 234)
+        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 118 if is_liq else 54)
         fg = (15, 23, 42, 255) if light else (241, 245, 249, 255)
-        muted_fg = (71, 85, 105, 235) if light else (148, 163, 184, 230)
-        badge_bg = (59, 130, 246, 30) if light else (96, 165, 250, 48)
+        muted_fg = (51, 65, 85, 245) if (light and is_liq) else ((71, 85, 105, 235) if light else (148, 163, 184, 230))
+        badge_bg = (59, 130, 246, 36 if is_liq else 30) if light else (96, 165, 250, 52 if is_liq else 48)
         badge_fg = (29, 78, 216, 255) if light else (147, 197, 253, 255)
         div_c = (15, 23, 42, 22) if light else (255, 255, 255, 30)
         sec_div_c = (15, 23, 42, 30) if light else (255, 255, 255, 42)
@@ -1476,13 +1499,13 @@ class GlassTooltip:
             w,
             h,
             pad=pad,
-            radius=int(round(10 * scale)),
+            radius=int(round(12 * scale)) if is_liq else int(round(10 * scale)),
             fill=fill,
             border=border,
             shadow_alpha=46 if light else 96,
             shadow_blur=5,
             scale=ss,
-            min_glass_alpha=202 if material.mode == "liquid" else 216,
+            min_glass_alpha=(46 if light else 156) if is_liq else 216,
         )
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
@@ -1490,22 +1513,45 @@ class GlassTooltip:
         left = (pad + pad_x) * ss
         right = (w - pad - pad_x) * ss
         cy_px = pad + pad_y
+        tile_in_pad = int(round(6 * scale))
 
         sec_layouts: list[tuple[int, int, str, str, list[tuple[tuple[int, int, int, int], str, str, str, tuple[int, int, int, int] | None]]]] = []
         tip_logos: list[tuple[str, float, float, float]] = []
         for idx, (s_title, s_badge, s_rows) in enumerate(sections):
             if idx > 0:
-                sdy = (cy_px + sec_gap // 2) * ss
-                od.line((left, sdy, right, sdy), fill=sec_div_c, width=max(1, ss // 2))
-                cy_px += sec_gap + int(round(7 * scale))
-            hcy = (cy_px + head_h // 2) * ss
+                if not is_liq:
+                    sdy = (cy_px + sec_gap // 2) * ss
+                    od.line((left, sdy, right, sdy), fill=sec_div_c, width=max(1, ss // 2))
+                    cy_px += sec_gap + int(round(7 * scale))
+                else:
+                    cy_px += sec_gap
+            sec_h = head_h + (div_gap + len(s_rows) * row_h if s_rows else 0) + sec_pad_y * 2
+            if is_liq:
+                tx1 = (pad + pad_x - tile_in_pad) * ss
+                tx2 = (w - pad - pad_x + tile_in_pad) * ss
+                ty1 = cy_px * ss
+                ty2 = (cy_px + sec_h) * ss
+                tr = int(round(8 * scale * ss))
+                od.rounded_rectangle(
+                    (tx1, ty1, tx2, ty2),
+                    radius=tr,
+                    fill=(255, 255, 255, 62 if light else 22),
+                    outline=(255, 255, 255, 190 if light else 72),
+                    width=max(1, ss // 2),
+                )
+                ov.alpha_composite(
+                    material.glass_tile_bevel(tx2 - tx1, ty2 - ty1, tr, light=light, hovered=False),
+                    (tx1, ty1),
+                )
+            cy_body = cy_px + sec_pad_y
+            hcy = (cy_body + head_h // 2) * ss
             low_t = s_title.lower()
             tx = left + (icon_slot_ss if (("chatgpt" in low_t) or ("codex" in low_t) or ("antigravity" in low_t)) else 0)
             tb = od.textbbox((tx, hcy), s_title, font=f_title, anchor="lm")
             if ("chatgpt" in low_t) or ("codex" in low_t):
-                tip_logos.append(("openai", pad + pad_x + 6.0 * scale, cy_px + head_h / 2.0, 12.5 * scale))
+                tip_logos.append(("openai", pad + pad_x + 6.0 * scale, cy_body + head_h / 2.0, 12.5 * scale))
             elif "antigravity" in low_t:
-                tip_logos.append(("antigravity", pad + pad_x + 6.0 * scale, cy_px + head_h / 2.0, 12.5 * scale))
+                tip_logos.append(("antigravity", pad + pad_x + 6.0 * scale, cy_body + head_h / 2.0, 12.5 * scale))
             if s_badge:
                 bx1 = tb[2] + int(round(6 * scale * ss))
                 bb = od.textbbox((0, 0), s_badge, font=f_badge)
@@ -1513,10 +1559,10 @@ class GlassTooltip:
                 bh = int(round(13.2 * scale * ss))
                 od.rounded_rectangle((bx1, hcy - bh // 2, bx1 + bw, hcy + bh // 2), radius=int(round(4 * scale * ss)), fill=badge_bg)
             if s_rows:
-                dy = (cy_px + head_h + div_gap // 2) * ss
+                dy = (cy_body + head_h + div_gap // 2) * ss
                 od.line((left, dy, right, dy), fill=div_c, width=max(1, ss // 2))
-            sec_layouts.append((cy_px, hcy, s_title, s_badge, s_rows))
-            cy_px += head_h + (div_gap + len(s_rows) * row_h if s_rows else 0)
+            sec_layouts.append((cy_body, hcy, s_title, s_badge, s_rows))
+            cy_px += sec_h
 
         img = Image.alpha_composite(img, ov)
         d = ImageDraw.Draw(img)
@@ -1580,8 +1626,9 @@ class GlassTooltip:
         w = max(68, int(round(tw / ss)) + int(round(18 * scale)) + pad * 2)
         h = max(24, int(round(th / ss)) + int(round(10 * scale)) + pad * 2)
 
-        fill = (250, 252, 255, 234) if light else (20, 24, 34, 234)
-        border = (255, 255, 255, 242) if light else (255, 255, 255, 56)
+        is_liq = (material.mode == "liquid" and material.enabled())
+        fill = (248, 250, 255, 204 if is_liq else 234) if light else (18, 22, 32, 234)
+        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 118 if is_liq else 56)
         fg = (15, 23, 42, 255) if light else (241, 245, 249, 255)
         img = draw_shadow_rounded_rect(
             w,
@@ -1593,7 +1640,7 @@ class GlassTooltip:
             shadow_alpha=44 if light else 92,
             shadow_blur=4,
             scale=ss,
-            min_glass_alpha=202 if material.mode == "liquid" else 216,
+            min_glass_alpha=(54 if light else 150) if is_liq else 216,
         )
         d = ImageDraw.Draw(img)
         d.text(((w * ss) // 2, (h * ss) // 2), text, font=font, fill=fg, anchor="mm")

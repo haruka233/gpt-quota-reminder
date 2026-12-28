@@ -1,5 +1,21 @@
 # 版本记录
 
+## [v2.7.1](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.7.1) · 液态玻璃悬浮框升级
+
+- `glass_ui.py`：解除 `show_card`、`show_multi_card`、`show` 中写死的 `min_glass_alpha=202`（79.2% 实底），液态模式下改为轻透并允许显式 `min_glass_alpha` 覆盖深色默认下限（不影响 `min_glass_alpha=None` 的高对比度保护）。
+- `show_multi_card` 在液态模式下将 `ChatGPT/Codex` 与 `Antigravity` 分区升级为独立的立体玻璃小瓷片（复用 `material.glass_tile_bevel()`），优化浅色次要文字对比度并将背景模糊调为 `4.0` 以兼顾鼠标跟随顺滑度。
+
+## [v2.7.0](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.7.0) · 光学级液态玻璃重构
+
+- `widget.py`：修复 4 个额度瓷片与 Antigravity 卡片底色写死 `alpha=182`（71.4% 奶白）覆盖 `_palette` 的问题，液态模式下改为透亮玻璃叠玻璃（浅色 `68` / 深色 `22`），并为瓷片、模型切换激活胶囊及底栏按钮接入 `material.glass_tile_bevel()`。
+- `lens_gpu.py`：增强平凸弯月折射曲线与 RGB 色散，加入全内反射（TIR）微暗折射槽与锐利外唇高光，并平滑内边界羽化。
+- `material.py`：`liquid_lens` 背景模糊降至 `2.8` 并轻提饱和度/对比度；`bevel()` 加入外发丝暗边 + TIR 暗折射槽 + 双唇高光；`liquid_sheen()` 压低顶雾并锐化顶部湿润高光带；新增 `glass_tile_bevel()`。
+- `glass_ui.py` / `taskbar_widget.py`：浅色液态卡片进一步压透，悬停卡同步开启并驻留 GPU 边缘折射透镜；任务栏胶囊液态模式下大幅压低内雾，未悬停也显示高光边，并将 `material.mode` 加入渲染签名。
+
+## [v2.6.16](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.16) · 强化液态玻璃光学效果
+
+- GPU 边缘折射透镜改为打开后驻留显示（零额外派发），加入色散与菲涅尔对角高光；新增 `liquid_sheen()` 与悬停卡背景模糊采样。
+
 ## [v2.6.15](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.15) · 任务栏倒计时动态间距
 
 - 修复 `taskbar_widget.py` 中预计见底时间（`eta`）右边界写死为 `x_right - 49 * unit` 导致长时长（如 `6h23m` 与 `↻ 22h00m`）贴字的问题。

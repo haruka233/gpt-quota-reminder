@@ -6,7 +6,7 @@ import threading
 import winreg
 from functools import lru_cache
 import random
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
 user, gdi = c.windll.user32, c.windll.gdi32
 P, I = c.c_void_p, c.c_int
@@ -101,8 +101,8 @@ def sample(x,y,w,h):
         _gdi32.DeleteDC(mem)
         _user32.ReleaseDC(None,dc)
 
-def sample_backdrop(x, y, size, pad, radius, blur_radius=11.0, add_grain=False):
-    """Sample only the covered rect, blur smoothly, optionally add frost grain, and mask to anti-aliased rounded corners."""
+def sample_backdrop(x, y, size, pad, radius, blur_radius=11.0, add_grain=False, liquid_lens=False):
+    """Sample only the covered rect, blur smoothly, optionally boost crystal vibrancy or frost grain, and clip."""
     w, h = size
     if w <= 0 or h <= 0 or w * h > 1600000:
         return None
@@ -114,7 +114,11 @@ def sample_backdrop(x, y, size, pad, radius, blur_radius=11.0, add_grain=False):
     half_w, half_h = max(1, w // 2), max(1, h // 2)
     blurred = bg.resize((half_w, half_h), Image.Resampling.BILINEAR)
     blurred = blurred.filter(ImageFilter.GaussianBlur(max(1.0, blur_radius / 2.0)))
-    blurred = blurred.resize((w, h), Image.Resampling.BICUBIC).convert("RGBA")
+    blurred = blurred.resize((w, h), Image.Resampling.BICUBIC)
+    if liquid_lens:
+        blurred = ImageEnhance.Color(blurred).enhance(1.36)
+        blurred = ImageEnhance.Contrast(blurred).enhance(1.05)
+    blurred = blurred.convert("RGBA")
     if add_grain:
         grain = _tiled_grain((w, h)).convert("RGB")
         blurred_rgb = Image.blend(blurred.convert("RGB"), grain, 0.055)
@@ -159,7 +163,7 @@ def opening_rim(x, y, size, pad, radius):
             warmup()
             return None
         _last_use = time.monotonic()
-        bg = sample(x,y,*size).filter(ImageFilter.GaussianBlur(2.3))
+        bg = sample(x,y,*size).filter(ImageFilter.GaussianBlur(0.8))
         rim = _device.render(bg, pad, radius)
         rim.putalpha(ImageChops.multiply(rim.getchannel("A"), rounded_mask(size, pad, radius)))
         return rim
@@ -181,9 +185,9 @@ def tick():
         if window.animating and window._visible:
             window.animate(now)
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=12)
 def bevel(size, pad, r):
-    """4x-supersampled smooth liquid-glass rim with diagonal specular sheen and zero jagged arcs."""
+    """4x-supersampled Apple-style wet glass bezel: crisp outer lip, TIR dark groove, inner caustic & zero center."""
     w, h = size
     s = 4
     sw, sh = w * s, h * s
@@ -193,48 +197,195 @@ def bevel(size, pad, r):
         return Image.new("RGBA", size, (0, 0, 0, 0))
     box = (sp, sp, sw - sp - 1, sh - sp - 1)
 
-    outer_ring = Image.new("L", (sw, sh), 0)
-    ImageDraw.Draw(outer_ring).rounded_rectangle(box, sr, outline=255, width=s)
+    # Outer razor-thin dark hairline so clear glass never dissolves on bright white surfaces
+    hair_ring = Image.new("L", (sw, sh), 0)
+    ImageDraw.Draw(hair_ring).rounded_rectangle(box, sr, outline=255, width=max(1, int(round(s * 0.55))))
 
+    # Bright outer specular lip
+    outer_ring = Image.new("L", (sw, sh), 0)
+    osp = sp + max(1, int(round(s * 0.45)))
+    if sw - osp - 1 > osp and sh - osp - 1 > osp:
+        ImageDraw.Draw(outer_ring).rounded_rectangle(
+            (osp, osp, sw - osp - 1, sh - osp - 1),
+            max(1, sr - int(round(s * 0.45))),
+            outline=255,
+            width=max(s, int(round(s * 1.15))),
+        )
+
+    # Total Internal Reflection (TIR) subtle dark optical trough sandwiched between bright outer & inner rims
+    tir_ring = Image.new("L", (sw, sh), 0)
+    tsp = sp + int(round(s * 1.9))
+    if sw - tsp - 1 > tsp and sh - tsp - 1 > tsp:
+        ImageDraw.Draw(tir_ring).rounded_rectangle(
+            (tsp, tsp, sw - tsp - 1, sh - tsp - 1),
+            max(1, sr - int(round(s * 1.9))),
+            outline=255,
+            width=max(2, int(round(s * 1.3))),
+        )
+        tir_ring = tir_ring.filter(ImageFilter.GaussianBlur(max(1.0, s * 0.45)))
+
+    # Crisp recessed inner caustic highlight line
     inner_ring = Image.new("L", (sw, sh), 0)
-    isp = sp + s
+    isp = sp + int(round(s * 3.1))
     if sw - isp - 1 > isp and sh - isp - 1 > isp:
         ImageDraw.Draw(inner_ring).rounded_rectangle(
             (isp, isp, sw - isp - 1, sh - isp - 1),
-            max(1, sr - s),
+            max(1, sr - int(round(s * 3.1))),
             outline=255,
-            width=max(1, s // 2),
+            width=max(1, int(round(s * 0.65))),
         )
 
     out = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-    # Subtle full-perimeter glass edge so rounded corners remain crisp and unbroken
+    # Subtle outer glass contact edge
+    hair = Image.new("RGBA", (sw, sh), (15, 28, 52, 0))
+    hair.putalpha(hair_ring.point(lambda a: round(a * 0.24)))
+    out.alpha_composite(hair)
+
+    # Dark TIR refraction groove (secret sauce that gives wet glass real physical thickness!)
+    tir = Image.new("RGBA", (sw, sh), (12, 24, 46, 0))
+    tir.putalpha(tir_ring.point(lambda a: round(a * 0.20)))
+    out.alpha_composite(tir)
+
+    # Base unbroken perimeter specular rim
     base_edge = Image.new("RGBA", (sw, sh), (255, 255, 255, 0))
-    base_edge.putalpha(outer_ring.point(lambda a: round(a * 0.34)))
+    base_edge.putalpha(outer_ring.point(lambda a: round(a * 0.56)))
     out.alpha_composite(base_edge)
 
-    # Diagonal soft specular lobes: bright white top-left, cool cyan-white bottom-right
-    for fx, fy, color, gain in (
-        (0.08, -0.05, (255, 255, 255), 0.78),
-        (0.92, 1.05, (195, 236, 255), 0.62),
+    # Diagonal key/rim specular lobes plus subtle opposite prismatic caustics
+    for fx, fy, color, gain, in_gain in (
+        (0.06, -0.06, (255, 255, 255), 0.99, 0.55),
+        (0.94, 1.06, (182, 232, 255), 0.90, 0.45),
+        (0.96, 0.04, (220, 185, 255), 0.36, 0.18),
+        (0.04, 0.96, (150, 246, 226), 0.34, 0.16),
     ):
         field = Image.new("L", (160, 120), 0)
         cx, cy = int(fx * 160), int(fy * 120)
-        ImageDraw.Draw(field).ellipse((cx - 95, cy - 80, cx + 95, cy + 80), fill=255)
-        field = field.filter(ImageFilter.GaussianBlur(22)).resize((sw, sh), Image.Resampling.BILINEAR)
+        ImageDraw.Draw(field).ellipse((cx - 96, cy - 80, cx + 96, cy + 80), fill=255)
+        field = field.filter(ImageFilter.GaussianBlur(20)).resize((sw, sh), Image.Resampling.BILINEAR)
         lobe = Image.new("RGBA", (sw, sh), (*color, 0))
         outer_a = ImageChops.multiply(outer_ring, field.point(lambda a: round(a * gain)))
-        inner_a = ImageChops.multiply(inner_ring, field.point(lambda a: round(a * gain * 0.35)))
+        inner_a = ImageChops.multiply(inner_ring, field.point(lambda a: round(a * in_gain)))
         lobe.putalpha(ImageChops.lighter(outer_a, inner_a))
         out.alpha_composite(lobe)
 
-    # Faint inner glass depth line
-    depth = Image.new("RGBA", (sw, sh), (226, 244, 255, 0))
-    depth.putalpha(inner_ring.point(lambda a: round(a * 0.14)))
-    out.alpha_composite(depth)
+    res = out.resize(size, Image.Resampling.LANCZOS)
+    res.putalpha(ImageChops.multiply(res.getchannel("A"), rounded_mask(size, pad, r)))
+    px_w, px_h = res.size
+    if px_w > 2 * pad + 16 and px_h > 2 * pad + 16:
+        hole_keep = Image.new("L", size, 255)
+        in_x = max(pad + 6, int(px_w * 0.18))
+        in_y = max(pad + 6, int(px_h * 0.32))
+        if px_w - in_x > in_x and px_h - in_y > in_y:
+            ImageDraw.Draw(hole_keep).rectangle((in_x, in_y, px_w - in_x, px_h - in_y), fill=0)
+            res.putalpha(ImageChops.multiply(res.getchannel("A"), hole_keep))
+    return res
+
+@lru_cache(maxsize=16)
+def liquid_sheen(size, pad, r, light=True):
+    """Crisp wet meniscus specular ribbon and whisper-clear glass dome highlight (minimal milky fog)."""
+    w, h = size
+    s = 2
+    sw, sh = w * s, h * s
+    sp = max(0, int(pad) * s)
+    sr = max(1, int(r) * s)
+    if sw - sp - 1 <= sp or sh - sp - 1 <= sp:
+        return Image.new("RGBA", size, (0, 0, 0, 0))
+
+    inner_w = sw - 2 * sp
+    inner_h = sh - 2 * sp
+    out = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+
+    # Very light convex dome glint (kept airy so refracted background stays crystal-clear!)
+    dome = Image.new("L", (sw, sh), 0)
+    ImageDraw.Draw(dome).ellipse(
+        (sp - int(inner_w * 0.18), sp - int(inner_h * 0.78), sp + int(inner_w * 1.12), sp + int(inner_h * 0.34)),
+        fill=255,
+    )
+    dome = dome.filter(ImageFilter.GaussianBlur(max(2.0, min(inner_w, inner_h) * 0.06)))
+    peak_a = 20 if light else 16
+    wash = Image.new("RGBA", (sw, sh), (255, 255, 255, 0))
+    wash.putalpha(dome.point(lambda a: round(a * peak_a / 255.0)))
+    out.alpha_composite(wash)
+
+    # Sharp thin top specular ribbon (wet liquid meniscus catchlight)
+    top_band = Image.new("L", (sw, sh), 0)
+    band_h = max(2, int(round(min(inner_h * 0.09, 6 * s))))
+    ImageDraw.Draw(top_band).rounded_rectangle(
+        (sp + max(s, sr // 2), sp + s, sw - sp - max(s, sr // 2), sp + s + band_h),
+        radius=max(1, band_h // 2),
+        fill=255,
+    )
+    top_band = top_band.filter(ImageFilter.GaussianBlur(max(1.0, band_h * 0.25)))
+    top_a = 72 if light else 54
+    top_layer = Image.new("RGBA", (sw, sh), (255, 255, 255, 0))
+    top_layer.putalpha(top_band.point(lambda a: round(a * top_a / 255.0)))
+    out.alpha_composite(top_layer)
+
+    # Cool ice-cyan bottom curved lip bounce
+    bot_band = Image.new("L", (sw, sh), 0)
+    bot_h = max(2, int(round(min(inner_h * 0.09, 6 * s))))
+    ImageDraw.Draw(bot_band).rounded_rectangle(
+        (sp + max(s, sr // 2), sh - sp - s - bot_h, sw - sp - max(s, sr // 2), sh - sp - s),
+        radius=max(1, bot_h // 2),
+        fill=255,
+    )
+    bot_band = bot_band.filter(ImageFilter.GaussianBlur(max(1.0, bot_h * 0.30)))
+    bot_a = 38 if light else 34
+    bot_layer = Image.new("RGBA", (sw, sh), (175, 232, 255, 0))
+    bot_layer.putalpha(bot_band.point(lambda a: round(a * bot_a / 255.0)))
+    out.alpha_composite(bot_layer)
 
     res = out.resize(size, Image.Resampling.LANCZOS)
     res.putalpha(ImageChops.multiply(res.getchannel("A"), rounded_mask(size, pad, r)))
     return res
+
+@lru_cache(maxsize=24)
+def glass_tile_bevel(width, height, radius, light=True, hovered=False):
+    """Sculpted 3D inner glass bevel overlay for floating quota tiles and active pill tabs."""
+    w, h = max(4, int(width)), max(4, int(height))
+    r = max(2, min(int(radius), min(w, h) // 2))
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(out)
+
+    # Top-left bright specular arc + bottom-right cool bounce via layered rounded borders
+    top_l_a = (242 if hovered else 218) if light else (150 if hovered else 108)
+    bot_r_a = (138 if hovered else 96) if light else (88 if hovered else 54)
+    tir_a = (38 if hovered else 24) if light else (58 if hovered else 42)
+    stroke = max(1, min(3, round(min(w, h) * 0.025)))
+
+    # Crisp full perimeter hairline
+    d.rounded_rectangle((0, 0, w - 1, h - 1), radius=r, outline=(255, 255, 255, bot_r_a), width=stroke)
+    # Subtle TIR dark inner groove on lower half
+    if w > 6 and h > 6:
+        d.rounded_rectangle((stroke, stroke, w - 1 - stroke, h - 1 - stroke), radius=max(1, r - stroke),
+                            outline=(15, 23, 42, tir_a), width=max(1, stroke // 2))
+    # Bright top specular meniscus highlight strip inside the upper edge
+    inset_x = max(r // 2 + 2, 4)
+    if w > inset_x * 2 + 6 and h > 8:
+        hl_h = max(2, min(4, h // 12))
+        hl = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ImageDraw.Draw(hl).rounded_rectangle(
+            (inset_x, stroke, w - inset_x, stroke + hl_h),
+            radius=max(1, hl_h // 2),
+            fill=(255, 255, 255, 86 if light else 48),
+        )
+        hl = hl.filter(ImageFilter.GaussianBlur(1.2))
+        # Diagonal bright key rim on top edge
+        rim_top = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(rim_top).rounded_rectangle((0, 0, w - 1, h - 1), radius=r, outline=255, width=stroke)
+        grad = Image.new("L", (w, h), 0)
+        gd = ImageDraw.Draw(grad)
+        for y in range(h):
+            val = int(round(top_l_a * max(0.0, 1.0 - (y / max(1, h - 1)) * 1.45)))
+            gd.line((0, y, w - 1, y), fill=val)
+        key_layer = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+        key_layer.putalpha(ImageChops.multiply(rim_top, grad))
+        out = Image.alpha_composite(out, hl)
+        out = Image.alpha_composite(out, key_layer)
+
+    mask = rounded_mask((w, h), 0, r)
+    out.putalpha(ImageChops.multiply(out.getchannel("A"), mask))
+    return out
 
 @lru_cache(maxsize=8)
 def frosted_rim(size, pad, r):
