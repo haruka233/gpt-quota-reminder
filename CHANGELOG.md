@@ -1,5 +1,11 @@
 # 版本记录
 
+## [v2.7.3](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.7.3) · 全视图液态玻璃文字对比度校准
+
+- `widget.py` / `taskbar_widget.py`：基于 WCAG 对比度审计升级浅色高对比色板（`#047857` 祖母绿、`#92400e` 深琥珀、`#c2410c` 深橙、`#b91c1c` 深红、`#1e293b` 次要、`#334155` 弱化、`#1e40af` 徽章蓝）及深色提亮色板（`#e2e8f0` / `#bae6fd` / `#fde047`）。
+- `widget.py` / `glass_ui.py`：液态模式下详情页与单/多区悬浮框全部文字接入微弱防眩光阴影（`draw_text_shadowed`），浅色卡片/瓷片适度回调至通透晶莹（`116` / `108`），深色悬浮框提至 `188`。
+- `taskbar_widget.py`：增强任务栏防眩光阴影（浅色 `235` / 深色 `220`）与轻透胶囊底衬（浅色 `52` / 深色 `122`）。
+
 ## [v2.7.2](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.7.2) · 修复单行小提示条清晰度
 
 - `lens_gpu.py`：折射弯月带宽度增加高度自适应上限 `min(max(14.0, radius * 1.12), innerMin * 0.28)`，避免小尺寸提示条上下折射带重叠覆盖正文。

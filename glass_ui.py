@@ -292,10 +292,10 @@ def draw_shadow_rounded_rect(
     if cur_mode == "liquid":
         if is_dark:
             floor = 198 if min_glass_alpha is None else int(min_glass_alpha)
-            fill = (*fill[:3], max(floor, fill[3] - (32 if min_glass_alpha is None else 82)))
+            fill = (*fill[:3], max(floor, fill[3] - (32 if min_glass_alpha is None else 50)))
         else:
-            floor = 38 if min_glass_alpha is None else int(min_glass_alpha)
-            fill = (*fill[:3], max(floor, fill[3] - 155))
+            floor = 116 if min_glass_alpha is None else int(min_glass_alpha)
+            fill = (*fill[:3], max(floor, fill[3] - 80))
     elif cur_mode == "frost":
         if is_dark:
             floor = max(206, int(min_glass_alpha or 0))
@@ -1337,13 +1337,13 @@ class GlassTooltip:
         h = inner_h + pad_y * 2 + pad * 2
 
         is_liq = (material.mode == "liquid" and material.enabled())
-        fill = (248, 250, 255, 204 if is_liq else 232) if light else (18, 22, 32, 232)
-        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 118 if is_liq else 54)
-        fg = (15, 23, 42, 255) if light else (241, 245, 249, 255)
-        muted_fg = (51, 65, 85, 245) if (light and is_liq) else ((71, 85, 105, 235) if light else (148, 163, 184, 230))
-        badge_bg = (59, 130, 246, 36 if is_liq else 30) if light else (96, 165, 250, 52 if is_liq else 48)
-        badge_fg = (29, 78, 216, 255) if light else (147, 197, 253, 255)
-        div_c = (15, 23, 42, 24 if is_liq else 22) if light else (255, 255, 255, 34 if is_liq else 30)
+        fill = (248, 250, 255, 216 if is_liq else 232) if light else (18, 22, 32, 236)
+        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 126 if is_liq else 54)
+        fg = (10, 15, 28, 255) if (light and is_liq) else ((15, 23, 42, 255) if light else (248, 250, 252, 255))
+        muted_fg = (30, 41, 59, 255) if (light and is_liq) else ((71, 85, 105, 235) if light else ((226, 232, 240, 255) if is_liq else (148, 163, 184, 230)))
+        badge_bg = (59, 130, 246, 48 if is_liq else 30) if light else (96, 165, 250, 56 if is_liq else 48)
+        badge_fg = (30, 64, 175, 255) if (light and is_liq) else ((29, 78, 216, 255) if light else ((186, 230, 253, 255) if is_liq else (147, 197, 253, 255)))
+        div_c = (15, 23, 42, 26 if is_liq else 22) if light else (255, 255, 255, 38 if is_liq else 30)
 
         img = draw_shadow_rounded_rect(
             w,
@@ -1355,7 +1355,7 @@ class GlassTooltip:
             shadow_alpha=46 if light else 96,
             shadow_blur=5,
             scale=ss,
-            min_glass_alpha=(52 if light else 148) if is_liq else 216,
+            min_glass_alpha=(116 if light else 188) if is_liq else 216,
         )
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
@@ -1376,14 +1376,22 @@ class GlassTooltip:
 
         img = Image.alpha_composite(img, ov)
         d = ImageDraw.Draw(img)
-        d.text((left, hcy), title, font=f_title, fill=fg, anchor="lm")
+        tip_tshadow = ((255, 255, 255, 205) if light else (0, 0, 0, 205)) if is_liq else None
+
+        def _tt(pos: tuple[float, float], s: str, font: object, color: tuple[int, int, int, int], anchor: str = "lm") -> None:
+            if tip_tshadow is not None:
+                draw_text_shadowed(d, pos, s, font, color, tip_tshadow, anchor=anchor, scale=ss)  # type: ignore[arg-type]
+            else:
+                d.text(pos, s, font=font, fill=color, anchor=anchor)  # type: ignore[arg-type]
+
+        _tt((left, hcy), title, f_title, fg, "lm")
         if badge:
             bx1 = tb[2] + int(round(6 * scale * ss))
             bb = d.textbbox((0, 0), badge, font=f_badge)
             bw = (bb[2] - bb[0]) + int(round(10 * scale * ss))
-            d.text((bx1 + bw // 2, hcy), badge, font=f_badge, fill=badge_fg, anchor="mm")
+            _tt((bx1 + bw // 2, hcy), badge, f_badge, badge_fg, "mm")
         if hint:
-            d.text((right, hcy), hint, font=f_hint, fill=muted_fg, anchor="rm")
+            _tt((right, hcy), hint, f_hint, muted_fg, "rm")
 
         dr = int(round(3.1 * scale * ss))
         for idx, (dot_c, lbl, pct_s, detail_s, detail_c) in enumerate(rows):
@@ -1393,10 +1401,10 @@ class GlassTooltip:
             xl = left + dot_slot
             xp = xl + lbl_col_w
             xd = xp + pct_col_w + int(round(8 * scale * ss))
-            d.text((xl, rcy), lbl, font=f_lbl, fill=muted_fg, anchor="lm")
-            d.text((xp, rcy), pct_s, font=f_pct, fill=fg, anchor="lm")
+            _tt((xl, rcy), lbl, f_lbl, muted_fg, "lm")
+            _tt((xp, rcy), pct_s, f_pct, fg, "lm")
             if detail_s:
-                d.text((xd, rcy), detail_s, font=f_lbl, fill=detail_c or muted_fg, anchor="lm")
+                _tt((xd, rcy), detail_s, f_lbl, detail_c or muted_fg, "lm")
 
         out = img.resize((w, h), Image.Resampling.LANCZOS)
         self._position_and_show(out, w, h, pad, anchor_x, anchor_y, anchor_w, scale, cursor_sx=cursor_sx)
@@ -1491,14 +1499,14 @@ class GlassTooltip:
         w = inner_w + pad_x * 2 + pad * 2
         h = inner_h + pad_y * 2 + pad * 2
 
-        fill = (248, 250, 255, 198 if is_liq else 234) if light else (18, 22, 32, 234)
-        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 118 if is_liq else 54)
-        fg = (15, 23, 42, 255) if light else (241, 245, 249, 255)
-        muted_fg = (51, 65, 85, 245) if (light and is_liq) else ((71, 85, 105, 235) if light else (148, 163, 184, 230))
-        badge_bg = (59, 130, 246, 36 if is_liq else 30) if light else (96, 165, 250, 52 if is_liq else 48)
-        badge_fg = (29, 78, 216, 255) if light else (147, 197, 253, 255)
-        div_c = (15, 23, 42, 22) if light else (255, 255, 255, 30)
-        sec_div_c = (15, 23, 42, 30) if light else (255, 255, 255, 42)
+        fill = (248, 250, 255, 216 if is_liq else 234) if light else (18, 22, 32, 236)
+        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 126 if is_liq else 54)
+        fg = (10, 15, 28, 255) if (light and is_liq) else ((15, 23, 42, 255) if light else (248, 250, 252, 255))
+        muted_fg = (30, 41, 59, 255) if (light and is_liq) else ((71, 85, 105, 235) if light else ((226, 232, 240, 255) if is_liq else (148, 163, 184, 230)))
+        badge_bg = (59, 130, 246, 48 if is_liq else 30) if light else (96, 165, 250, 56 if is_liq else 48)
+        badge_fg = (30, 64, 175, 255) if (light and is_liq) else ((29, 78, 216, 255) if light else ((186, 230, 253, 255) if is_liq else (147, 197, 253, 255)))
+        div_c = (15, 23, 42, 26 if is_liq else 22) if light else (255, 255, 255, 38 if is_liq else 30)
+        sec_div_c = (15, 23, 42, 32) if light else (255, 255, 255, 44)
 
         img = draw_shadow_rounded_rect(
             w,
@@ -1510,7 +1518,7 @@ class GlassTooltip:
             shadow_alpha=46 if light else 96,
             shadow_blur=5,
             scale=ss,
-            min_glass_alpha=(46 if light else 156) if is_liq else 216,
+            min_glass_alpha=(116 if light else 188) if is_liq else 216,
         )
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
@@ -1540,8 +1548,8 @@ class GlassTooltip:
                 od.rounded_rectangle(
                     (tx1, ty1, tx2, ty2),
                     radius=tr,
-                    fill=(255, 255, 255, 62 if light else 22),
-                    outline=(255, 255, 255, 190 if light else 72),
+                    fill=(255, 255, 255, 104 if light else 28),
+                    outline=(255, 255, 255, 220 if light else 82),
                     width=max(1, ss // 2),
                 )
                 ov.alpha_composite(
@@ -1571,19 +1579,27 @@ class GlassTooltip:
 
         img = Image.alpha_composite(img, ov)
         d = ImageDraw.Draw(img)
+        tip_tshadow = ((255, 255, 255, 205) if light else (0, 0, 0, 205)) if is_liq else None
+
+        def _mt(pos: tuple[float, float], s: str, font: object, color: tuple[int, int, int, int], anchor: str = "lm") -> None:
+            if tip_tshadow is not None:
+                draw_text_shadowed(d, pos, s, font, color, tip_tshadow, anchor=anchor, scale=ss)  # type: ignore[arg-type]
+            else:
+                d.text(pos, s, font=font, fill=color, anchor=anchor)  # type: ignore[arg-type]
+
         dr = int(round(3.1 * scale * ss))
         for idx, (base_cy, hcy, s_title, s_badge, s_rows) in enumerate(sec_layouts):
             low_t = s_title.lower()
             tx = left + (icon_slot_ss if (("chatgpt" in low_t) or ("codex" in low_t) or ("antigravity" in low_t)) else 0)
             tb = d.textbbox((tx, hcy), s_title, font=f_title, anchor="lm")
-            d.text((tx, hcy), s_title, font=f_title, fill=fg, anchor="lm")
+            _mt((tx, hcy), s_title, f_title, fg, "lm")
             if s_badge:
                 bx1 = tb[2] + int(round(6 * scale * ss))
                 bb = d.textbbox((0, 0), s_badge, font=f_badge)
                 bw = (bb[2] - bb[0]) + int(round(10 * scale * ss))
-                d.text((bx1 + bw // 2, hcy), s_badge, font=f_badge, fill=badge_fg, anchor="mm")
+                _mt((bx1 + bw // 2, hcy), s_badge, f_badge, badge_fg, "mm")
             if idx == 0 and hint:
-                d.text((right, hcy), hint, font=f_hint, fill=muted_fg, anchor="rm")
+                _mt((right, hcy), hint, f_hint, muted_fg, "rm")
             for r_idx, (dot_c, lbl, pct_s, detail_s, detail_c) in enumerate(s_rows):
                 rcy = (base_cy + head_h + div_gap + r_idx * row_h + row_h // 2) * ss
                 dcx = left + dr
@@ -1591,10 +1607,10 @@ class GlassTooltip:
                 xl = left + dot_slot
                 xp = xl + lbl_col_w
                 xd = xp + pct_col_w + int(round(8 * scale * ss))
-                d.text((xl, rcy), lbl, font=f_lbl, fill=muted_fg, anchor="lm")
-                d.text((xp, rcy), pct_s, font=f_pct, fill=fg, anchor="lm")
+                _mt((xl, rcy), lbl, f_lbl, muted_fg, "lm")
+                _mt((xp, rcy), pct_s, f_pct, fg, "lm")
                 if detail_s:
-                    d.text((xd, rcy), detail_s, font=f_lbl, fill=detail_c or muted_fg, anchor="lm")
+                    _mt((xd, rcy), detail_s, f_lbl, detail_c or muted_fg, "lm")
 
         out = img.resize((w, h), Image.Resampling.LANCZOS)
         for brand, lx, ly, lsz in tip_logos:
@@ -1645,7 +1661,7 @@ class GlassTooltip:
             shadow_alpha=44 if light else 92,
             shadow_blur=4,
             scale=ss,
-            min_glass_alpha=(138 if light else 182) if is_liq else 216,
+            min_glass_alpha=(146 if light else 188) if is_liq else 216,
         )
         d = ImageDraw.Draw(img)
         tshadow = (255, 255, 255, 180) if light else (0, 0, 0, 185)

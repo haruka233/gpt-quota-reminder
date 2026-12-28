@@ -40,16 +40,16 @@ def _hex_rgba(h: str, a: int = 255) -> tuple[int, int, int, int]:
 
 def _accent_rgba(remaining: float | None, reset_elapsed: bool, light: bool, muted: bool) -> tuple[int, int, int, int]:
     if muted:
-        return _hex_rgba("#64748b" if light else "#9ca3af")
+        return _hex_rgba("#475569" if light else "#cbd5e1")
     if remaining is None:
-        return _hex_rgba("#64748b")
+        return _hex_rgba("#475569" if light else "#cbd5e1")
     if reset_elapsed or remaining >= 70:
-        return _hex_rgba("#059669" if light else "#34d399")
+        return _hex_rgba("#047857" if light else "#34d399")
     if remaining >= 30:
-        return _hex_rgba("#d97706" if light else "#fbbf24")
+        return _hex_rgba("#92400e" if light else "#fbbf24")
     if remaining > 10:
-        return _hex_rgba("#ea580c" if light else "#fb923c")
-    return _hex_rgba("#dc2626" if light else "#f87171")
+        return _hex_rgba("#c2410c" if light else "#fb923c")
+    return _hex_rgba("#b91c1c" if light else "#f87171")
 
 
 def _fmt_pct(val: float) -> str:
@@ -143,8 +143,8 @@ def _build_window_tooltip_row(
     light: bool,
     muted: bool,
 ) -> tuple[tuple[int, int, int, int], str, str, str, tuple[int, int, int, int] | None]:
-    warn_fg = _hex_rgba("#b45309" if light else "#fcd34d")
-    safe_fg = _hex_rgba("#2563eb" if light else "#93c5fd")
+    warn_fg = _hex_rgba("#92400e" if light else "#fde047")
+    safe_fg = _hex_rgba("#1e40af" if light else "#bae6fd")
     elapsed = bool(w.resets_at is not None and now >= w.resets_at)
     rem = 100.0 if elapsed else w.raw_remaining_percent
     dot_c = _accent_rgba(rem, elapsed, light, muted)
@@ -718,22 +718,22 @@ class TaskbarStrip:
         if self._taskbar_style == "glass" or self._hovered or is_liquid:
             if light:
                 if is_liquid and self._taskbar_style != "glass" and not self._hovered:
-                    fill = (255, 255, 255, 24)
-                    border = (255, 255, 255, 208)
-                    outer_ring = (15, 23, 42, 30)
+                    fill = (255, 255, 255, 52)
+                    border = (255, 255, 255, 224)
+                    outer_ring = (15, 23, 42, 34)
                 else:
-                    fill = (255, 255, 255, (64 if is_liquid else 148) if self._hovered else (42 if is_liquid else 78))
+                    fill = (255, 255, 255, (86 if is_liquid else 148) if self._hovered else (66 if is_liquid else 78))
                     border = (255, 255, 255, 245 if is_liquid else (228 if self._hovered else 135))
-                    outer_ring = (15, 23, 42, 34 if is_liquid else 22) if (self._hovered or is_liquid) else None
+                    outer_ring = (15, 23, 42, 36 if is_liquid else 22) if (self._hovered or is_liquid) else None
             else:
                 if is_liquid and self._taskbar_style != "glass" and not self._hovered:
-                    fill = (18, 24, 36, 86)
-                    border = (255, 255, 255, 165)
+                    fill = (18, 24, 36, 122)
+                    border = (255, 255, 255, 175)
                     outer_ring = (255, 255, 255, 28)
                 else:
-                    fill = (18, 24, 36, (128 if is_liquid else 192) if self._hovered else (106 if is_liquid else 172))
-                    border = (255, 255, 255, 190 if is_liquid else (118 if self._hovered else 68))
-                    outer_ring = (255, 255, 255, 34 if is_liquid else 22) if (self._hovered or is_liquid) else None
+                    fill = (18, 24, 36, (154 if is_liquid else 192) if self._hovered else (136 if is_liquid else 172))
+                    border = (255, 255, 255, 198 if is_liquid else (118 if self._hovered else 68))
+                    outer_ring = (255, 255, 255, 36 if is_liquid else 22) if (self._hovered or is_liquid) else None
             rad_px = max(6 * ss, int(round(10 * scale * ss)))
             if outer_ring is not None:
                 d.rounded_rectangle(
@@ -761,17 +761,17 @@ class TaskbarStrip:
         img.alpha_composite(liquid_surface(img.size, ss if strong else 0,
                                           max(6 * ss, round(10 * scale * ss)), ss, light, strong))
         if light:
-            lbl_fg = (30, 41, 59, 240)
-            val_fg = (15, 23, 42, 255)
-            dim_fg = (51, 65, 85, 235)
-            tshadow = (255, 255, 255, 195)
-            dot_ring = (255, 255, 255, 230)
-            div_c = (15, 23, 42, 32)
+            lbl_fg = (15, 23, 42, 255)
+            val_fg = (10, 15, 28, 255)
+            dim_fg = (30, 41, 59, 250)
+            tshadow = (255, 255, 255, 235)
+            dot_ring = (255, 255, 255, 238)
+            div_c = (15, 23, 42, 42)
         else:
-            lbl_fg = (226, 232, 240, 230)
+            lbl_fg = (241, 245, 249, 250)
             val_fg = (248, 250, 252, 255)
-            dim_fg = (203, 213, 225, 220)
-            tshadow = (0, 0, 0, 175)
+            dim_fg = (226, 232, 240, 244)
+            tshadow = (0, 0, 0, 220)
             dot_ring = (15, 23, 42, 190)
             div_c = (255, 255, 255, 38)
 

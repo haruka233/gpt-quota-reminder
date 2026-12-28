@@ -16,7 +16,7 @@ from codex_reader import (
     format_reset_time,
 )
 import material
-from glass_ui import GlassTooltip, HitRect, LayeredGlassWindow, composite_gradient_pill, draw_brand_logo, draw_fluent_icon, draw_shadow_rounded_rect, load_font, quota_bar_gradient
+from glass_ui import GlassTooltip, HitRect, LayeredGlassWindow, composite_gradient_pill, draw_brand_logo, draw_fluent_icon, draw_shadow_rounded_rect, draw_text_shadowed, load_font, quota_bar_gradient
 from monitors import (
     bottom_right_on_monitor,
     clamp_to_monitor,
@@ -38,16 +38,16 @@ def _hex_rgba(h: str, a: int = 255) -> tuple[int, int, int, int]:
 
 def _accent_rgba(remaining: float | None, reset_elapsed: bool, light: bool, muted: bool) -> tuple[int, int, int, int]:
     if muted:
-        return _hex_rgba("#64748b" if light else "#9ca3af")
+        return _hex_rgba("#475569" if light else "#cbd5e1")
     if remaining is None:
-        return _hex_rgba("#64748b")
+        return _hex_rgba("#475569" if light else "#cbd5e1")
     if reset_elapsed or remaining >= 70:
-        return _hex_rgba("#059669" if light else "#34d399")
+        return _hex_rgba("#047857" if light else "#34d399")
     if remaining >= 30:
-        return _hex_rgba("#d97706" if light else "#fbbf24")
+        return _hex_rgba("#92400e" if light else "#fbbf24")
     if remaining > 10:
-        return _hex_rgba("#ea580c" if light else "#fb923c")
-    return _hex_rgba("#dc2626" if light else "#f87171")
+        return _hex_rgba("#c2410c" if light else "#fb923c")
+    return _hex_rgba("#b91c1c" if light else "#f87171")
 
 
 def _fmt_pct(val: float) -> str:
@@ -86,41 +86,41 @@ def _palette(light: bool, opacity: float) -> dict[str, tuple[int, int, int, int]
     op = max(0.35, min(0.96, float(opacity)))
     card_a = int(round(255 * op))
     is_liquid = (material.mode == "liquid" and material.enabled())
-    tile_a = int(round(255 * ((0.24 if is_liquid else 0.58) if light else (0.055 if is_liquid else 0.085))))
+    tile_a = int(round(255 * ((0.42 if is_liquid else 0.58) if light else (0.08 if is_liquid else 0.085))))
     if light:
         return {
             "card_fill": (248, 250, 254, card_a),
             "card_border": (255, 255, 255, 245 if is_liquid else 232),
             "tile_fill": (255, 255, 255, tile_a),
-            "tile_border": (255, 255, 255, 235 if is_liquid else 210),
-            "track": (15, 23, 42, 24),
-            "text": (15, 23, 42, 255),
-            "muted": (71, 85, 105, 240),
-            "subtle": (100, 116, 139, 225),
-            "badge_bg": (59, 130, 246, 32),
-            "badge_fg": (29, 78, 216, 255),
+            "tile_border": (255, 255, 255, 238 if is_liquid else 210),
+            "track": (15, 23, 42, 28 if is_liquid else 24),
+            "text": (10, 15, 28, 255) if is_liquid else (15, 23, 42, 255),
+            "muted": (30, 41, 59, 255) if is_liquid else (71, 85, 105, 240),
+            "subtle": (51, 65, 85, 250) if is_liquid else (100, 116, 139, 225),
+            "badge_bg": (59, 130, 246, 48 if is_liquid else 32),
+            "badge_fg": (30, 64, 175, 255) if is_liquid else (29, 78, 216, 255),
             "chip_bg": (15, 23, 42, 14),
-            "btn_hover": (15, 23, 42, 26),
-            "pin_active": (37, 99, 235, 255),
-            "mute_active": (217, 119, 6, 255),
-            "warn_text": (217, 119, 6, 255),
+            "btn_hover": (15, 23, 42, 28),
+            "pin_active": (29, 78, 216, 255),
+            "mute_active": (146, 64, 14, 255) if is_liquid else (217, 119, 6, 255),
+            "warn_text": (146, 64, 14, 255) if is_liquid else (217, 119, 6, 255),
         }
     return {
         "card_fill": (18, 22, 32, max(175, card_a)),
         "card_border": (255, 255, 255, 118 if is_liquid else 52),
         "tile_fill": (255, 255, 255, tile_a),
-        "tile_border": (255, 255, 255, 72 if is_liquid else 34),
-        "track": (255, 255, 255, 38),
+        "tile_border": (255, 255, 255, 76 if is_liquid else 34),
+        "track": (255, 255, 255, 42 if is_liquid else 38),
         "text": (248, 250, 252, 255),
-        "muted": (218, 226, 238, 250),
-        "subtle": (186, 198, 216, 240),
-        "badge_bg": (96, 165, 250, 48),
-        "badge_fg": (147, 197, 253, 255),
-        "chip_bg": (255, 255, 255, 20),
-        "btn_hover": (255, 255, 255, 40),
-        "pin_active": (96, 165, 250, 255),
-        "mute_active": (251, 191, 36, 255),
-        "warn_text": (251, 191, 36, 255),
+        "muted": (226, 232, 240, 255) if is_liquid else (218, 226, 238, 250),
+        "subtle": (203, 213, 225, 248) if is_liquid else (186, 198, 216, 240),
+        "badge_bg": (96, 165, 250, 56 if is_liquid else 48),
+        "badge_fg": (186, 230, 253, 255) if is_liquid else (147, 197, 253, 255),
+        "chip_bg": (255, 255, 255, 22),
+        "btn_hover": (255, 255, 255, 42),
+        "pin_active": (125, 211, 252, 255),
+        "mute_active": (253, 224, 71, 255) if is_liquid else (251, 191, 36, 255),
+        "warn_text": (253, 224, 71, 255) if is_liquid else (251, 191, 36, 255),
     }
 
 
@@ -916,8 +916,8 @@ class FloatingWidget:
             tile_rects.append(HitRect(f"tile_{idx}", left, ty1, right, ty2))
             is_ht = self._hovered_tile == idx
             if is_liquid_card:
-                tfill = (255, 255, 255, (104 if light else 46) if is_ht else (68 if light else 22))
-                tborder = (255, 255, 255, 235 if is_ht else 196) if light else (255, 255, 255, 118 if is_ht else 72)
+                tfill = (255, 255, 255, (140 if light else 54) if is_ht else (108 if light else 28))
+                tborder = (255, 255, 255, 245 if is_ht else 218) if light else (255, 255, 255, 126 if is_ht else 78)
             elif is_ht:
                 tfill = (255, 255, 255, 214 if light else 46)
                 tborder = (15, 23, 42, 42) if light else (255, 255, 255, 76)
@@ -1008,7 +1008,7 @@ class FloatingWidget:
                     width=max(1, ss // 2),
                 )
                 tab_x = tab_x0 + seg_pad
-                tab_active_bg = (255, 255, 255, 168 if is_liquid_card else 242) if light else (255, 255, 255, 68 if is_liquid_card else 52)
+                tab_active_bg = (255, 255, 255, 212 if is_liquid_card else 242) if light else (255, 255, 255, 76 if is_liquid_card else 52)
                 tab_active_bd = (255, 255, 255, 235 if is_liquid_card else 24) if light else (255, 255, 255, 132 if is_liquid_card else 76)
                 for (cmd, tlbl, is_act), tw_px in zip(tab_defs, tab_widths):
                     tx1, tx2 = tab_x, tab_x + tw_px
@@ -1057,8 +1057,8 @@ class FloatingWidget:
                         tile_rects.append(HitRect(f"agy_{gi}", gx1, gy1, gx2, gy2))
                         is_ht = self._hovered_tile == tile_idx
                         if is_liquid_card:
-                            tfill = (255, 255, 255, (104 if light else 46) if is_ht else (68 if light else 22))
-                            tborder = (255, 255, 255, 235 if is_ht else 196) if light else (255, 255, 255, 118 if is_ht else 72)
+                            tfill = (255, 255, 255, (140 if light else 54) if is_ht else (108 if light else 28))
+                            tborder = (255, 255, 255, 245 if is_ht else 218) if light else (255, 255, 255, 126 if is_ht else 78)
                         else:
                             tfill = (255, 255, 255, 214 if light else 46) if is_ht else (255, 255, 255, 182 if light else 26)
                             tborder = ((15, 23, 42, 42) if light else (255, 255, 255, 76)) if is_ht else ((15, 23, 42, 16) if light else (255, 255, 255, 34))
@@ -1080,8 +1080,8 @@ class FloatingWidget:
                     tile_rects.append(HitRect("agy_single", left, agy_area_y, right, agy_area_y + agy_area_h))
                     is_ht = self._hovered_tile == 2
                     if is_liquid_card:
-                        tfill = (255, 255, 255, (104 if light else 46) if is_ht else (68 if light else 22))
-                        tborder = (255, 255, 255, 235 if is_ht else 196) if light else (255, 255, 255, 118 if is_ht else 72)
+                        tfill = (255, 255, 255, (140 if light else 54) if is_ht else (108 if light else 28))
+                        tborder = (255, 255, 255, 245 if is_ht else 218) if light else (255, 255, 255, 126 if is_ht else 78)
                     else:
                         tfill = (255, 255, 255, 214 if light else 46) if is_ht else (255, 255, 255, 182 if light else 26)
                         tborder = ((15, 23, 42, 42) if light else (255, 255, 255, 76)) if is_ht else ((15, 23, 42, 16) if light else (255, 255, 255, 34))
@@ -1157,11 +1157,11 @@ class FloatingWidget:
                     bg_c = pal["btn_hover"]
                     bd_c = (255, 255, 255, 220) if (is_liquid_card and light) else ((15, 23, 42, 34) if light else (255, 255, 255, 92 if is_liquid_card else 62))
                 elif cmd in ("open_codex", "open_antigravity"):
-                    bg_c = (255, 255, 255, 86 if light else 28) if is_liquid_card else pal["chip_bg"]
-                    bd_c = (255, 255, 255, 200 if is_liquid_card else 18) if light else (255, 255, 255, 82 if is_liquid_card else 34)
+                    bg_c = (255, 255, 255, 126 if light else 34) if is_liquid_card else pal["chip_bg"]
+                    bd_c = (255, 255, 255, 224 if is_liquid_card else 18) if light else (255, 255, 255, 92 if is_liquid_card else 34)
                 else:
-                    bg_c = (255, 255, 255, 74 if light else 26) if is_liquid_card else pal["chip_bg"]
-                    bd_c = ((255, 255, 255, 178) if light else (255, 255, 255, 64)) if is_liquid_card else None
+                    bg_c = (255, 255, 255, 118 if light else 32) if is_liquid_card else pal["chip_bg"]
+                    bd_c = ((255, 255, 255, 206) if light else (255, 255, 255, 76)) if is_liquid_card else None
                 od.rounded_rectangle(
                     (cx1 * ss, chip_y1 * ss, cx2 * ss, chip_y2 * ss),
                     radius=int(round(6 * scale * ss)),
@@ -1272,15 +1272,22 @@ class FloatingWidget:
                         img.alpha_composite(mk_ov)
 
         d = ImageDraw.Draw(img)
+        card_tshadow = ((255, 255, 255, 205) if light else (0, 0, 0, 195)) if is_liquid_card else None
 
-        d.text((title_x, hcy), header_title, font=f_title, fill=pal["text"], anchor="lm")
+        def _wt(pos: tuple[float, float], text: str, font: object, fill: tuple[int, int, int, int], anchor: str = "lm") -> None:
+            if card_tshadow is not None:
+                draw_text_shadowed(d, pos, text, font, fill, card_tshadow, anchor=anchor, scale=ss)  # type: ignore[arg-type]
+            else:
+                d.text(pos, text, font=font, fill=fill, anchor=anchor)  # type: ignore[arg-type]
+
+        _wt((title_x, hcy), header_title, f_title, pal["text"], "lm")
         if plan_txt and not self._show_agy:
-            d.text((bx1 + bw // 2, hcy), plan_txt, font=f_badge, fill=pal["badge_fg"], anchor="mm")
+            _wt((bx1 + bw // 2, hcy), plan_txt, f_badge, pal["badge_fg"], "mm")
             ver_x = bx1 + bw + int(round(6 * scale * ss))
         else:
             ver_x = bx1
         f_ver = load_font("num", int(round(9.0 * scale * ss)))
-        d.text((ver_x, hcy), f"v{__version__}", font=f_ver, fill=pal["subtle"], anchor="lm")
+        _wt((ver_x, hcy), f"v{__version__}", f_ver, pal["subtle"], "lm")
 
         icon_lw = max(2, int(round(1.3 * scale * ss)))
         icon_r = 4.6 * scale * ss
@@ -1297,7 +1304,7 @@ class FloatingWidget:
             s1_tx = (left + sec_icon_slot_px) * ss
             card_logos.append(("openai", left + 6.5 * scale, gpt_sec_y + 8 * scale, 13 * scale, 1.0))
             s1_tb = d.textbbox((s1_tx, s1_cy), "ChatGPT/Codex", font=f_sec, anchor="lm")
-            d.text((s1_tx, s1_cy), "ChatGPT/Codex", font=f_sec, fill=pal["muted"], anchor="lm")
+            _wt((s1_tx, s1_cy), "ChatGPT/Codex", f_sec, pal["muted"], "lm")
             if plan_txt:
                 pb_x1 = s1_tb[2] + int(round(6 * scale * ss))
                 pb_bb = d.textbbox((0, 0), plan_txt, font=f_badge)
@@ -1311,18 +1318,18 @@ class FloatingWidget:
                 )
                 img.alpha_composite(b_ov)
                 d = ImageDraw.Draw(img)
-                d.text((pb_x1 + pb_w // 2, s1_cy), plan_txt, font=f_badge, fill=pal["badge_fg"], anchor="mm")
+                _wt((pb_x1 + pb_w // 2, s1_cy), plan_txt, f_badge, pal["badge_fg"], "mm")
             if snapshot and snapshot.available and snapshot.observed_ts:
-                d.text((right * ss, s1_cy), _fmt_age(now - snapshot.observed_ts), font=f_sec_r, fill=pal["subtle"], anchor="rm")
+                _wt((right * ss, s1_cy), _fmt_age(now - snapshot.observed_ts), f_sec_r, pal["subtle"], "rm")
             else:
-                d.text((right * ss, s1_cy), "暂无数据", font=f_sec_r, fill=pal["subtle"], anchor="rm")
+                _wt((right * ss, s1_cy), "暂无数据", f_sec_r, pal["subtle"], "rm")
 
         f_wname = load_font("ui_bold", int(round((11.2 if self._show_agy else 11.8) * scale * ss)))
         f_wpct = load_font("ui_bold", int(round((13.4 if self._show_agy else 14.0) * scale * ss)))
         f_wsub = load_font("ui", int(round((9.9 if self._show_agy else 10.3) * scale * ss)))
         f_tag = load_font("ui_bold", int(round(9.0 * scale * ss)))
-        tag_bg = (245, 158, 11, 38) if light else (251, 191, 36, 46)
-        tag_fg = (180, 83, 9, 255) if light else (252, 211, 77, 255)
+        tag_bg = (245, 158, 11, 56 if is_liquid_card else 38) if light else (251, 191, 36, 56 if is_liquid_card else 46)
+        tag_fg = (146, 64, 14, 255) if (light and is_liquid_card) else ((180, 83, 9, 255) if light else ((253, 224, 71, 255) if is_liquid_card else (252, 211, 77, 255)))
 
         for idx, (key, fallback_name) in enumerate((("primary", "5小时额度"), ("secondary", "7天额度"))):
             ty1 = tile_y + idx * (tile_h + tile_gap)
@@ -1333,9 +1340,9 @@ class FloatingWidget:
 
             wdata: QuotaWindow | None = snapshot.windows.get(key) if (snapshot and snapshot.available) else None
             if wdata is None:
-                d.text((inner_l, top_line_y), fallback_name, font=f_wname, fill=pal["text"], anchor="lm")
-                d.text((inner_r, top_line_y), "--", font=f_wpct, fill=pal["subtle"], anchor="rm")
-                d.text((inner_l, sub_y), "暂无数据", font=f_wsub, fill=pal["muted"], anchor="lm")
+                _wt((inner_l, top_line_y), fallback_name, f_wname, pal["text"], "lm")
+                _wt((inner_r, top_line_y), "--", f_wpct, pal["subtle"], "rm")
+                _wt((inner_l, sub_y), "暂无数据", f_wsub, pal["muted"], "lm")
                 continue
 
             elapsed = bool(wdata.resets_at is not None and now >= wdata.resets_at)
@@ -1343,10 +1350,10 @@ class FloatingWidget:
             ac = _accent_rgba(rem, elapsed, light, muted)
             secs, will_ex, rate, proj = _unpack_prediction(self._predictions.get(key))
 
-            d.text((inner_l, top_line_y), wdata.label, font=f_wname, fill=pal["text"], anchor="lm")
+            _wt((inner_l, top_line_y), wdata.label, f_wname, pal["text"], "lm")
             pct_str = "预计100%" if elapsed else f"剩 {_fmt_pct(rem)}"
             pct_bb = d.textbbox((inner_r, top_line_y), pct_str, font=f_wpct, anchor="rm")
-            d.text((inner_r, top_line_y), pct_str, font=f_wpct, fill=ac, anchor="rm")
+            _wt((inner_r, top_line_y), pct_str, f_wpct, ac, "rm")
 
             if (not elapsed) and will_ex and (not muted) and rem >= 30:
                 tag_txt = "偏快"
@@ -1363,7 +1370,7 @@ class FloatingWidget:
                 )
                 img.alpha_composite(tag_ov)
                 d = ImageDraw.Draw(img)
-                d.text(((tx1 + tx2) // 2, top_line_y), tag_txt, font=f_tag, fill=tag_fg, anchor="mm")
+                _wt(((tx1 + tx2) // 2, top_line_y), tag_txt, f_tag, tag_fg, "mm")
 
             if elapsed:
                 left_sub = "待下次同步校准"
@@ -1386,28 +1393,28 @@ class FloatingWidget:
                     right_sub = f"{format_reset_time(wdata.resets_at, now)} 重置 · {format_duration_compact(secs_left)}"
                 else:
                     right_sub = "重置时间未知"
-            d.text((inner_l, sub_y), left_sub, font=f_wsub, fill=left_color, anchor="lm")
-            d.text((inner_r, sub_y), right_sub, font=f_wsub, fill=pal["muted"], anchor="rm")
+            _wt((inner_l, sub_y), left_sub, f_wsub, left_color, "lm")
+            _wt((inner_r, sub_y), right_sub, f_wsub, pal["muted"], "rm")
 
         if self._show_agy:
             s2_cy = (agy_sec_y + int(round(9.5 * scale))) * ss
             s2_tx = (left + sec_icon_slot_px) * ss
             card_logos.append((agy_pending_brand or "antigravity", left + 6.5 * scale, agy_sec_y + 9.5 * scale, 13 * scale, 1.0 if agy_has_groups else 0.45))
-            d.text((s2_tx, s2_cy), "Antigravity", font=f_sec, fill=pal["muted"], anchor="lm")
+            _wt((s2_tx, s2_cy), "Antigravity", f_sec, pal["muted"], "lm")
             if agy_plan_txt and agy_plan_box is not None:
-                d.text(
+                _wt(
                     ((agy_plan_box[0] + agy_plan_box[2]) // 2, s2_cy),
                     agy_plan_txt,
-                    font=f_badge,
-                    fill=pal["badge_fg"],
-                    anchor="mm",
+                    f_badge,
+                    pal["badge_fg"],
+                    "mm",
                 )
             if agy_tab_draw:
                 f_tab = load_font("ui_bold", int(round(8.8 * scale * ss)))
                 agy_act_fg = pal["text"]
                 for _cmd, tlbl, tx1, tx2, is_act, is_hov in agy_tab_draw:
                     tc = agy_act_fg if is_act else (pal["text"] if is_hov else pal["subtle"])
-                    d.text(((tx1 + tx2) * ss // 2, s2_cy), tlbl, font=f_tab, fill=tc, anchor="mm")
+                    _wt(((tx1 + tx2) * ss // 2, s2_cy), tlbl, f_tab, tc, "mm")
             if agy_has_groups and self._agy_snapshot is not None:
                 if self._agy_snapshot.stale:
                     ag_status = f"较旧 ({_fmt_age(now - self._agy_snapshot.observed_ts)})"
@@ -1421,7 +1428,7 @@ class FloatingWidget:
             else:
                 ag_status = "待同步"
                 st_c = pal["subtle"]
-            d.text((right * ss, s2_cy), ag_status, font=f_sec_r, fill=st_c, anchor="rm")
+            _wt((right * ss, s2_cy), ag_status, f_sec_r, st_c, "rm")
 
             if agy_has_groups and self._agy_card_mode != "all" and agy_selected_group is not None:
                 gp = self._agy_predictions.get(agy_selected_group.id) or {}
@@ -1433,18 +1440,18 @@ class FloatingWidget:
                     sub_y = (row_top + int(round(44 * scale))) * ss
                     wg = agy_selected_group.windows.get(wkey)
                     if wg is None:
-                        d.text((inner_l, top_line_y), f"{agy_selected_group.name} {fallback_name}", font=f_wname, fill=pal["text"], anchor="lm")
-                        d.text((inner_r, top_line_y), "--", font=f_wpct, fill=pal["subtle"], anchor="rm")
-                        d.text((inner_l, sub_y), "暂无数据", font=f_wsub, fill=pal["muted"], anchor="lm")
+                        _wt((inner_l, top_line_y), f"{agy_selected_group.name} {fallback_name}", f_wname, pal["text"], "lm")
+                        _wt((inner_r, top_line_y), "--", f_wpct, pal["subtle"], "rm")
+                        _wt((inner_l, sub_y), "暂无数据", f_wsub, pal["muted"], "lm")
                         continue
                     el_g = bool(wg.resets_at is not None and now >= wg.resets_at)
                     rem_g = 100.0 if el_g else wg.raw_remaining_percent
                     ac_g = _accent_rgba(rem_g, el_g, light, muted)
                     secs_g, will_g, rate_g, proj_g = _unpack_prediction(gp.get(wkey))
-                    d.text((inner_l, top_line_y), f"{agy_selected_group.name} · {wg.label}", font=f_wname, fill=pal["text"], anchor="lm")
+                    _wt((inner_l, top_line_y), f"{agy_selected_group.name} · {wg.label}", f_wname, pal["text"], "lm")
                     pct_str = "预计100%" if el_g else f"剩 {_fmt_pct(rem_g)}"
                     pct_bb = d.textbbox((inner_r, top_line_y), pct_str, font=f_wpct, anchor="rm")
-                    d.text((inner_r, top_line_y), pct_str, font=f_wpct, fill=ac_g, anchor="rm")
+                    _wt((inner_r, top_line_y), pct_str, f_wpct, ac_g, "rm")
                     if (not el_g) and will_g and (not muted) and rem_g >= 30:
                         tag_txt = "偏快"
                         tw_bb = d.textbbox((0, 0), tag_txt, font=f_tag)
@@ -1460,7 +1467,7 @@ class FloatingWidget:
                         )
                         img.alpha_composite(tag_ov)
                         d = ImageDraw.Draw(img)
-                        d.text(((tx1 + tx2) // 2, top_line_y), tag_txt, font=f_tag, fill=tag_fg, anchor="mm")
+                        _wt(((tx1 + tx2) // 2, top_line_y), tag_txt, f_tag, tag_fg, "mm")
                     if el_g:
                         left_sub = "待下次同步校准"
                         left_color = pal["muted"]
@@ -1482,8 +1489,8 @@ class FloatingWidget:
                             right_sub = f"{format_reset_time(wg.resets_at, now)} 重置 · {format_duration_compact(secs_left)}"
                         else:
                             right_sub = "当前满额可用" if rem_g >= 99.9 else "重置时间未知"
-                    d.text((inner_l, sub_y), left_sub, font=f_wsub, fill=left_color, anchor="lm")
-                    d.text((inner_r, sub_y), right_sub, font=f_wsub, fill=pal["muted"], anchor="rm")
+                    _wt((inner_l, sub_y), left_sub, f_wsub, left_color, "lm")
+                    _wt((inner_r, sub_y), right_sub, f_wsub, pal["muted"], "rm")
             elif agy_has_groups and agy_group_boxes:
                 f_gname = load_font("ui_bold", int(round(10.8 * scale * ss)))
                 f_glbl = load_font("ui", int(round(9.4 * scale * ss)))
@@ -1499,7 +1506,7 @@ class FloatingWidget:
                     g_dot = _accent_rgba(hw_rem, hw_el, light, muted)
                     gdr = int(round(3.1 * scale * ss))
                     d.ellipse((gl, head_y - gdr, gl + gdr * 2, head_y + gdr), fill=g_dot)
-                    d.text((gl + gdr * 2 + int(round(5 * scale * ss)), head_y), g.name, font=f_gname, fill=pal["text"], anchor="lm")
+                    _wt((gl + gdr * 2 + int(round(5 * scale * ss)), head_y), g.name, f_gname, pal["text"], "lm")
 
                     any_fast = any(
                         bool((gp.get(k) is not None) and getattr(gp.get(k), "will_exhaust_before_reset", False))
@@ -1519,11 +1526,11 @@ class FloatingWidget:
                         )
                         img.alpha_composite(t_ov)
                         d = ImageDraw.Draw(img)
-                        d.text(((fx1 + gr) // 2, head_y), ft, font=f_tag, fill=tag_fg, anchor="mm")
+                        _wt(((fx1 + gr) // 2, head_y), ft, f_tag, tag_fg, "mm")
                     elif hw is not None and hw.resets_at and not hw_el:
-                        d.text((gr, head_y), format_duration_short(hw.resets_at - now), font=f_glbl, fill=pal["subtle"], anchor="rm")
+                        _wt((gr, head_y), format_duration_short(hw.resets_at - now), f_glbl, pal["subtle"], "rm")
                     elif hw_el:
-                        d.text((gr, head_y), "待校准", font=f_glbl, fill=pal["subtle"], anchor="rm")
+                        _wt((gr, head_y), "待校准", f_glbl, pal["subtle"], "rm")
 
                     g_wins = [(k, lbl) for k, lbl in (("primary", "5h"), ("secondary", "周")) if g.windows.get(k) is not None]
                     for wi, (wkey, wlbl) in enumerate(g_wins):
@@ -1532,9 +1539,9 @@ class FloatingWidget:
                         rem_g = 100.0 if el_g else wg.raw_remaining_percent
                         ac_g = _accent_rgba(rem_g, el_g, light, muted)
                         row_cy = (gy1 + int(round((39 if wi == 0 else 60) * scale))) * ss
-                        d.text((gl, row_cy), wlbl, font=f_glbl, fill=pal["muted"], anchor="lm")
+                        _wt((gl, row_cy), wlbl, f_glbl, pal["muted"], "lm")
                         p_txt = "100%*" if el_g else _fmt_pct(rem_g)
-                        d.text((gr, row_cy), p_txt, font=f_gpct, fill=ac_g, anchor="rm")
+                        _wt((gr, row_cy), p_txt, f_gpct, ac_g, "rm")
 
                     if len(g_wins) == 1:
                         only_k, _ = g_wins[0]
@@ -1555,19 +1562,19 @@ class FloatingWidget:
                             else:
                                 info_s = "重置时间未知"
                                 info_c = pal["subtle"]
-                        d.text((gl, info_y), info_s, font=f_glbl, fill=info_c, anchor="lm")
+                        _wt((gl, info_y), info_s, f_glbl, info_c, "lm")
             else:
                 ph_t = (self._agy_snapshot.error if (self._agy_snapshot and self._agy_snapshot.error) else "待重启 Antigravity 同步")
                 cy_mid = (agy_area_y + int(round(20 * scale))) * ss
                 cy_sub = (agy_area_y + int(round(39 * scale))) * ss
                 cx_mid = ((left + right) // 2) * ss
-                d.text((cx_mid, cy_mid), ph_t, font=load_font("ui_bold", int(round(10.8 * scale * ss))), fill=pal["muted"], anchor="mm")
-                d.text(
+                _wt((cx_mid, cy_mid), ph_t, load_font("ui_bold", int(round(10.8 * scale * ss))), pal["muted"], "mm")
+                _wt(
                     (cx_mid, cy_sub),
                     "重启一次 Antigravity 后自动显示各模型池实时额度",
-                    font=load_font("ui", int(round(9.4 * scale * ss))),
-                    fill=pal["subtle"],
-                    anchor="mm",
+                    load_font("ui", int(round(9.4 * scale * ss))),
+                    pal["subtle"],
+                    "mm",
                 )
 
         f_foot = load_font("ui", int(round(9.8 * scale * ss)))
@@ -1580,7 +1587,7 @@ class FloatingWidget:
             sync_txt = snapshot.error[:18]
         else:
             sync_txt = "正在同步..."
-        d.text((left * ss, fy), sync_txt, font=f_foot, fill=pal["subtle"], anchor="lm")
+        _wt((left * ss, fy), sync_txt, f_foot, pal["subtle"], "lm")
 
         for cmd, label, cx1, cx2, fg in chip_draw_info:
             if cmd == "open_antigravity":
@@ -1588,7 +1595,7 @@ class FloatingWidget:
             elif cmd == "open_codex":
                 card_logos.append(("openai", (cx1 + cx2) / 2.0, (chip_y1 + chip_y2) / 2.0, 13.5 * scale, 1.0))
             else:
-                d.text(((cx1 + cx2) * ss // 2, fy), label, font=f_foot, fill=fg, anchor="mm")
+                _wt(((cx1 + cx2) * ss // 2, fy), label, f_foot, fg, "mm")
 
         out = img.resize((w, h), Image.Resampling.LANCZOS)
         for brand, lx, ly, lsz, lalpha in card_logos:
