@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -33,6 +34,134 @@ class WindowPrediction:
 
 
 REST_HOURS = 8.0
+LONG_RECENCY_HALF_LIFE_SECONDS = 3 * 3600.0
+SHORT_CYCLE_SECONDS = 5 * 3600.0
+MIN_SHORT_BUDGET_SECONDS = 1800.0
+SHORT_LOW_REM_TRUST_PERCENT = 5.0
+
+
+def _clean_monotonic_samples(samples: list[list[float]] | None) -> list[tuple[float, float]]:
+    if not samples:
+        return []
+    ordered = sorted(((float(t), float(u)) for t, u in samples if len((t, u)) == 2), key=lambda x: x[0])
+    clean: list[tuple[float, float]] = []
+    max_u = -1.0
+    for t, u in ordered:
+        if u < max_u - 0.05:
+            continue
+        if clean and abs(u - clean[-1][1]) < 0.05:
+            continue
+        max_u = max(max_u, u)
+        clean.append((t, u))
+    return clean
+
+
+def _interp_sample(points: list[tuple[float, float]], target_ts: float) -> float | None:
+    if len(points) < 2 or target_ts < points[0][0] or target_ts > points[-1][0]:
+        return None
+    for (ta, ua), (tb, ub) in zip(points, points[1:]):
+        if ta <= target_ts <= tb:
+            if tb <= ta:
+                return ub
+            return ua + (ub - ua) * (target_ts - ta) / (tb - ta)
+    return None
+
+
+def infer_rest_shift(samples: list[list[float]] | None, now: float | None = None) -> float:
+    """Infer recurring multi-night rest shift (hours relative to 00:00-08:00) from >=2 quiet nights."""
+    clean = _clean_monotonic_samples(samples)
+    if len(clean) < 4:
+        return 0.0
+    shifts_by_night: dict[dt.date, float] = {}
+    for (ta, _), (tb, _) in zip(clean, clean[1:]):
+        if now is not None and tb > now + 60:
+            continue
+        gap = tb - ta
+        if gap < 5 * 3600 or gap > 18 * 3600:
+            continue
+        mid_dt = dt.datetime.fromtimestamp((ta + tb) / 2.0)
+        mid_h = mid_dt.hour + mid_dt.minute / 60.0
+        if 10.0 <= mid_h < 20.0:
+            continue
+        start_dt = dt.datetime.fromtimestamp(ta)
+        start_h = start_dt.hour + start_dt.minute / 60.0
+        night_date = start_dt.date()
+        if start_h >= 18.0:
+            night_date += dt.timedelta(days=1)
+            start_h -= 24.0
+        elif start_h > 6.0:
+            continue
+        end_dt = dt.datetime.fromtimestamp(tb)
+        end_h = end_dt.hour + end_dt.minute / 60.0
+        if end_dt.date() > night_date:
+            end_h += 24.0 * (end_dt.date() - night_date).days
+        # Combine bedtime offset (vs 00:00) and wake offset (vs REST_HOURS) when gap spans night
+        est_shift = 0.5 * (start_h + (end_h - REST_HOURS))
+        shifts_by_night[night_date] = max(-2.0, min(4.0, est_shift))
+    if len(shifts_by_night) < 2:
+        return 0.0
+    vals = sorted(shifts_by_night.values())
+    mid = len(vals) // 2
+    return vals[mid] if len(vals) % 2 == 1 else 0.5 * (vals[mid - 1] + vals[mid])
+
+
+def estimate_weekly_per_short_ratio(
+    short_samples: list[list[float]] | None,
+    week_samples: list[list[float]] | None,
+    short_resets_at: float | None = None,
+) -> float | None:
+    """Estimate how many weekly % are consumed per 1% of a 5h quota from overlapping samples."""
+    sp = _clean_monotonic_samples(short_samples)
+    wp = _clean_monotonic_samples(week_samples)
+    if short_resets_at is not None and sp:
+        cycle_start = short_resets_at - SHORT_CYCLE_SECONDS
+        sp_cycle = [(t, u) for t, u in sp if cycle_start - 300.0 <= t <= short_resets_at + 60.0]
+        if len(sp_cycle) >= 2:
+            sp = sp_cycle
+    if len(sp) < 2 or len(wp) < 2:
+        return None
+    lo = max(sp[0][0], wp[0][0])
+    hi = min(sp[-1][0], wp[-1][0])
+    if hi - lo < 900.0:
+        return None
+    s0, s1 = _interp_sample(sp, lo), _interp_sample(sp, hi)
+    w0, w1 = _interp_sample(wp, lo), _interp_sample(wp, hi)
+    if s0 is None or s1 is None or w0 is None or w1 is None:
+        return None
+    ds = s1 - s0
+    dw = w1 - w0
+    if ds < 10.0 or dw < 1.5:
+        return None
+    ratio = dw / ds
+    if not (0.01 <= ratio <= 1.0):
+        return None
+    return ratio
+
+
+def _estimate_short_cycle_budget(
+    short: QuotaWindow,
+    short_samples: list[list[float]] | None,
+    short_last_change: float | None,
+) -> float | None:
+    """Estimate active seconds a full 5h quota lasts using elapsed cycle time and used %."""
+    if short.window_minutes != 300 or not short.resets_at:
+        return None
+    used = short.raw_used_percent
+    if used < 10.0:
+        return None
+    cycle_start = short.resets_at - SHORT_CYCLE_SECONDS
+    last_t = short_last_change
+    if last_t is None and short_samples:
+        clean = _clean_monotonic_samples(short_samples)
+        in_cycle = [t for t, _ in clean if cycle_start - 300.0 <= t <= short.resets_at + 60.0]
+        if in_cycle:
+            last_t = in_cycle[-1]
+    if last_t is None or last_t <= cycle_start:
+        return None
+    active_elapsed = min(SHORT_CYCLE_SECONDS, last_t - cycle_start)
+    if active_elapsed < 900.0:
+        return None
+    return max(MIN_SHORT_BUDGET_SECONDS, min(SHORT_CYCLE_SECONDS, active_elapsed * 100.0 / used))
 
 
 def rest_window(now, last):
@@ -56,7 +185,7 @@ def rest_window(now, last):
     return midnight.date(),shift
 
 
-def activity_weight(timestamp: float, window=None) -> float:
+def activity_weight(timestamp: float, window=None, default_shift: float = 0.0) -> float:
     """Eight-hour soft rest interval with symmetric one-hour transitions."""
     local = dt.datetime.fromtimestamp(timestamp)
     hour = local.hour + local.minute/60 + local.second/3600
@@ -66,16 +195,18 @@ def activity_weight(timestamp: float, window=None) -> float:
         hour -= 24
     if window and date == window[0]:
         hour -= window[1]
+    elif default_shift:
+        hour -= default_shift
     rest = max(0.0,min(1.0,(hour+1)/2,(REST_HOURS+1-hour)/2))
     return 1.0-0.9*rest
 
 
-def weighted_time(start, end):
+def weighted_time(start, end, default_shift: float = 0.0):
     total = 0.0
     window = rest_window(end,start) if end-start >= 3600 else None
     while start < end:
         stop = min(end, start + 900)
-        total += (stop-start)*activity_weight((start+stop)/2,window)
+        total += (stop-start)*activity_weight((start+stop)/2,window,default_shift=default_shift)
         start = stop
     return total
 
@@ -87,33 +218,27 @@ def estimate_prediction_from_samples(
     window_key: str = "primary",
     window_minutes: int | None = None,
     now: float | None = None,
+    idle_pause: bool = False,
+    rest_shift: float = 0.0,
 ) -> WindowPrediction | None:
-    """Estimate burn rate, depletion ETA, and projected remaining % at reset via linear regression."""
+    """Estimate burn rate, depletion ETA, and projected remaining % at reset via regression."""
     if not samples or len(samples) < 2:
         return None
     if current_used >= 100 or current_used <= 0.0 or (seconds_until_reset is not None and seconds_until_reset <= 0):
         return None
 
-    ordered = sorted(((float(t), float(u)) for t, u in samples), key=lambda x: x[0])
-    # Filter monotonic drops from stale session replays
-    clean: list[tuple[float, float]] = []
-    max_u = -1.0
-    for t, u in ordered:
-        if u < max_u - 0.05:
-            continue
-        if clean and abs(u - clean[-1][1]) < 0.05:
-            continue
-        max_u = max(max_u, u)
-        clean.append((t, u))
+    clean = _clean_monotonic_samples(samples)
     if len(clean) < 2:
         return None
 
     t_last = clean[-1][0]
+    max_u = clean[-1][1]
     is_long = (window_minutes or 0) >= 1440
     horizon = SAMPLE_WINDOW_LONG_SECONDS if is_long else SAMPLE_WINDOW_SECONDS
     # No changes are recorded while idle. Age estimates against wall time.
     clock = max(t_last, now) if now is not None else t_last
-    if clock - t_last >= horizon or current_used < max_u - 0.5:
+    wobble_tol = 1.0 if is_long else 0.5
+    if clock - t_last >= horizon or current_used < max_u - wobble_tol:
         return None
     cutoff = clock - horizon
     recent = [(t, u) for t, u in clean if t >= cutoff]
@@ -127,30 +252,38 @@ def estimate_prediction_from_samples(
     if span < min_span or delta < min_delta:
         return None
 
-    # Ordinary least squares slope (percent / second), shifted by t0 for numerical stability
+    # Weighted least squares slope (percent / second), shifted for numerical stability
     t0 = recent[0][0]
     xs = [t - t0 for t, _ in recent]
     idle = clock - t_last
+    ws = [1.0] * len(recent)
     if is_long:
         # Count observed bursts at full rate. Compress long quiet overnight gaps.
         xs = [0.0]
         for (a,_), (b,_) in zip(recent,recent[1:]):
-            xs.append(xs[-1] + (b-a if b-a <= 3600 else weighted_time(a,b)))
+            xs.append(xs[-1] + (b-a if b-a <= 3600 else weighted_time(a,b,default_shift=rest_shift)))
         span = xs[-1]
         if span < min_span:
             return None
-        idle = weighted_time(t_last,clock)
+        # Forced cooldown waiting at the 5h limit is NOT voluntary idle.
+        idle = 0.0 if idle_pause else weighted_time(t_last,clock,default_shift=rest_shift)
+        # Apply gentle recency weighting once we have enough multi-point history.
+        if len(recent) >= 3 and span > 3600.0:
+            xn = xs[-1]
+            decay = math.log(2.0) / LONG_RECENCY_HALF_LIFE_SECONDS
+            ws = [math.exp(-decay * (xn - x)) for x in xs]
     ys = [u for _, u in recent]
-    mx = sum(xs) / len(xs)
-    my = sum(ys) / len(ys)
-    denom = sum((x - mx) ** 2 for x in xs)
+    sw = sum(ws)
+    mx = sum(w * x for w, x in zip(ws, xs)) / sw
+    my = sum(w * y for w, y in zip(ws, ys)) / sw
+    denom = sum(w * (x - mx) ** 2 for w, x in zip(ws, xs))
     if denom <= 0:
         return None
-    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / denom
+    slope = sum(w * (x - mx) * (y - my) for w, x, y in zip(ws, xs, ys)) / denom
     if slope <= 1e-6:
         return None
 
-    # Gradually reduce the extrapolated rate during inactivity.
+    # Gradually reduce the extrapolated rate during voluntary inactivity.
     slope *= span / (span + idle)
     rate_per_hour = round(slope * 3600.0, 1)
     if rate_per_hour <= 0:
@@ -162,6 +295,8 @@ def estimate_prediction_from_samples(
     )
     proj_used = current_used + slope * max(0.0, seconds_until_reset or 0.0)
     proj_rem = round(max(0.0, min(100.0, 100.0 - proj_used)), 1)
+    if (not will_exhaust) and rem_now > 0 and proj_rem == 0.0:
+        proj_rem = 0.1
     return WindowPrediction(
         window_key=window_key,
         burn_rate_per_hour=rate_per_hour,
@@ -173,8 +308,15 @@ def estimate_prediction_from_samples(
     )
 
 
-def limit_weekly(preds: dict[str, WindowPrediction], windows: dict[str, QuotaWindow], now: float) -> None:
-    """Convert weekly demand to wall time, accounting for pauses at the short limit."""
+def limit_weekly(
+    preds: dict[str, WindowPrediction],
+    windows: dict[str, QuotaWindow],
+    now: float,
+    short_samples: list[list[float]] | None = None,
+    week_samples: list[list[float]] | None = None,
+    rest_shift: float = 0.0,
+) -> None:
+    """Convert weekly demand to wall time, accounting for soft rest and rolling 5h limits."""
     short, week = windows.get("primary"), windows.get("secondary")
     p, weekly = preds.get("primary"), preds.get("secondary")
     if week and week.raw_remaining_percent <= 0 and (not week.resets_at or week.resets_at > now):
@@ -183,52 +325,99 @@ def limit_weekly(preds: dict[str, WindowPrediction], windows: dict[str, QuotaWin
     if not (week and weekly and weekly.seconds_to_empty and
             (week.window_minutes or 0) >= 1440 and week.resets_at and week.resets_at > now):
         return
-    cycle = 5*3600
-    boundary = now+cycle
+    cycle = SHORT_CYCLE_SECONDS
+    demand = weekly.seconds_to_empty
+    w_rate = week.raw_remaining_percent / demand if demand > 0 else 0.0
+    boundary: float | None = None
     budget = available = cycle
+    ratio = (
+        estimate_weekly_per_short_ratio(short_samples, week_samples, short.resets_at if short else None)
+        if short and short.window_minutes == 300
+        else None
+    )
     if short and short.window_minutes == 300:
+        cycle_budget = _estimate_short_cycle_budget(short, short_samples, p.last_change if p else None)
         if short.resets_at and short.resets_at > now:
             boundary = short.resets_at
             if short.raw_remaining_percent <= 0:
                 available = 0.0
-            elif p and p.seconds_to_empty and p.seconds_to_empty > 0:
-                available = p.seconds_to_empty
-                budget = min(cycle, available*100/short.raw_remaining_percent)
-        elif short.raw_remaining_percent <= 0:
-            preds.pop("secondary",None)
-            return
-    demand = weekly.seconds_to_empty
+                if cycle_budget is not None:
+                    budget = cycle_budget
+            else:
+                if p and p.seconds_to_empty and p.seconds_to_empty > 0:
+                    available = p.seconds_to_empty
+                    if short.raw_remaining_percent >= SHORT_LOW_REM_TRUST_PERCENT:
+                        budget = min(cycle, available * 100.0 / short.raw_remaining_percent)
+                    elif cycle_budget is not None:
+                        budget = cycle_budget
+                elif cycle_budget is not None:
+                    budget = cycle_budget
+                if ratio is not None and w_rate > 0:
+                    curr_cap = (short.raw_remaining_percent * ratio) / w_rate
+                    available = min(available, max(0.0, curr_cap))
+        elif short.resets_at is not None:
+            # Elapsed short window is awaiting sync calibration; keep weekly prediction alive
+            # as a fresh rolling 5h window instead of flashing blank.
+            boundary = None
+            if cycle_budget is not None and short.raw_used_percent >= 50.0:
+                budget = available = cycle_budget
+        else:
+            # Unused rolling 5h window (e.g., reset_time is None) starts on next active use.
+            boundary = None
+    if ratio is not None and w_rate > 0:
+        cycle_cap = (100.0 * ratio) / w_rate
+        budget = min(budget, max(MIN_SHORT_BUDGET_SECONDS, cycle_cap))
+    if boundary is None and short and short.window_minutes == 300 and (
+        short.resets_at is None or short.resets_at <= now
+    ):
+        available = budget
+
     last = max(weekly.last_change or -1e12, (p.last_change if p else None) or -1e12)
     window = rest_window(now,last)
     # Accumulate usable time once, cutting intervals at each actual reset.
+    # Future rolling 5h windows only begin ticking once active consumption resumes.
     cursor, consumed, usable, eta = now, 0.0, 0.0, None
     end = min(now+10*86400, week.resets_at+86400)
     while cursor < end:
-        if cursor >= boundary:
-            boundary += cycle
+        if boundary is not None and cursor >= boundary:
             available = budget
-        stop = min(cursor+900, boundary, end)
+            boundary = None
+        stop = min(cursor+900, end)
+        if boundary is not None:
+            stop = min(stop, boundary)
         if cursor < week.resets_at:
             stop = min(stop,week.resets_at)
         mid = (cursor+stop)/2
         # Recent observed consumption overrides the night prior, then fades.
         active = max(0.0,min(1.0,(last+3600-mid)/1800))
-        weight = max(activity_weight(mid,window),active)
+        weight = max(activity_weight(mid,window,default_shift=rest_shift),active)
+        if boundary is None and available > 0 and weight >= 0.5:
+            boundary = cursor + cycle
+            stop = min(stop, boundary)
+            mid = (cursor+stop)/2
+            active = max(0.0,min(1.0,(last+3600-mid)/1800))
+            weight = max(activity_weight(mid,window,default_shift=rest_shift),active)
         work = min(available,(stop-cursor)*weight)
         if eta is None and consumed+work >= demand:
             eta = cursor-now + (demand-consumed)/weight
         consumed += work
         available -= work
+        if boundary is None and available <= 1e-6:
+            boundary = stop + cycle
         if stop <= week.resets_at:
             usable = consumed
         if stop >= week.resets_at and eta is not None:
             break
         cursor = stop
     horizon = week.resets_at - now
-    remaining = week.raw_remaining_percent * max(0, 1 - usable / demand)
+    will_exhaust = eta is not None and eta < horizon
+    remaining = 0.0 if will_exhaust else week.raw_remaining_percent * max(0.0, 1.0 - usable / demand)
+    proj_rem = round(remaining, 1)
+    if (not will_exhaust) and remaining > 0.0 and proj_rem == 0.0:
+        proj_rem = 0.1
     preds["secondary"] = replace(weekly, seconds_to_empty=eta,
-                                 will_exhaust_before_reset=eta is not None and eta < horizon,
-                                 projected_remaining_at_reset=round(remaining, 1))
+                                 will_exhaust_before_reset=will_exhaust,
+                                 projected_remaining_at_reset=proj_rem)
 
 
 def estimate_depletion_from_samples(
@@ -381,6 +570,16 @@ class ReminderEngine:
         lid = snapshot.limit_id or "codex"
         windows_state = self.state.get("windows", {})
         preds: dict[str, WindowPrediction] = {}
+        samples_by_key: dict[str, list[list[float]]] = {}
+        short_w = snapshot.windows.get("primary")
+        forced_cooldown = bool(
+            short_w
+            and short_w.window_minutes == 300
+            and short_w.raw_remaining_percent <= 0
+            and short_w.resets_at is not None
+            and short_w.resets_at > ts_now
+        )
+        rest_shift = 0.0
         for wkey in ("primary", "secondary"):
             w = snapshot.windows.get(wkey)
             if w is None or (w.resets_at is not None and ts_now >= w.resets_at):
@@ -392,13 +591,31 @@ class ReminderEngine:
             seeded = snapshot.recent_samples.get(wkey) if hasattr(snapshot, "recent_samples") else None
             if seeded:
                 merged_samples.extend(seeded)
+            samples_by_key[wkey] = merged_samples
             secs_left = (w.resets_at - ts_now) if w.resets_at is not None else None
+            is_long = (w.window_minutes or 0) >= 1440
+            if is_long:
+                rest_shift = infer_rest_shift(merged_samples, ts_now)
             pred = estimate_prediction_from_samples(
-                merged_samples, w.raw_used_percent, secs_left, window_key=wkey, window_minutes=w.window_minutes, now=ts_now
+                merged_samples,
+                w.raw_used_percent,
+                secs_left,
+                window_key=wkey,
+                window_minutes=w.window_minutes,
+                now=ts_now,
+                idle_pause=forced_cooldown if is_long else False,
+                rest_shift=rest_shift if is_long else 0.0,
             )
             if pred is not None:
                 preds[wkey] = pred
-        limit_weekly(preds, snapshot.windows, ts_now)
+        limit_weekly(
+            preds,
+            snapshot.windows,
+            ts_now,
+            short_samples=samples_by_key.get("primary"),
+            week_samples=samples_by_key.get("secondary"),
+            rest_shift=rest_shift,
+        )
         return preds
 
     def get_predictions(self, snapshot: QuotaSnapshot | None, now: float | None = None) -> dict[str, float]:
@@ -446,19 +663,47 @@ class ReminderEngine:
         result: dict[str, dict[str, WindowPrediction]] = {}
         for group in agy_snapshot.groups:
             gpreds: dict[str, WindowPrediction] = {}
+            samples_by_key: dict[str, list[list[float]] | None] = {}
+            short_w = group.windows.get("primary")
+            forced_cooldown = bool(
+                short_w
+                and short_w.window_minutes == 300
+                and short_w.raw_remaining_percent <= 0
+                and short_w.resets_at is not None
+                and short_w.resets_at > ts_now
+            )
+            rest_shift = 0.0
             for wkey in ("primary", "secondary"):
                 w = group.windows.get(wkey)
                 if w is None or (w.resets_at is not None and ts_now >= w.resets_at):
                     continue
                 entry = windows_state.get(f"agy:{group.id}:{w.key}:{w.cycle_id}")
                 samples = entry.get("samples") if (isinstance(entry, dict) and isinstance(entry.get("samples"), list)) else None
+                samples_by_key[wkey] = samples
                 secs_left = (w.resets_at - ts_now) if w.resets_at is not None else None
+                is_long = (w.window_minutes or 0) >= 1440
+                if is_long:
+                    rest_shift = infer_rest_shift(samples, ts_now)
                 pred = estimate_prediction_from_samples(
-                    samples, w.raw_used_percent, secs_left, window_key=wkey, window_minutes=w.window_minutes, now=ts_now
+                    samples,
+                    w.raw_used_percent,
+                    secs_left,
+                    window_key=wkey,
+                    window_minutes=w.window_minutes,
+                    now=ts_now,
+                    idle_pause=forced_cooldown if is_long else False,
+                    rest_shift=rest_shift if is_long else 0.0,
                 )
                 if pred is not None:
                     gpreds[wkey] = pred
-            limit_weekly(gpreds, group.windows, ts_now)
+            limit_weekly(
+                gpreds,
+                group.windows,
+                ts_now,
+                short_samples=samples_by_key.get("primary"),
+                week_samples=samples_by_key.get("secondary"),
+                rest_shift=rest_shift,
+            )
             if gpreds:
                 result[group.id] = gpreds
         return result

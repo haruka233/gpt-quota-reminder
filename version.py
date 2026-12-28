@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-__version__ = "2.6.12"
+__version__ = "2.6.13"
 import os
 import re
 
@@ -8,6 +8,7 @@ APP_NAME = "GPT/AGY额度"
 REPO_URL = "https://github.com/haruka233/gpt-quota-reminder"
 RELEASES_URL = f"{REPO_URL}/releases"
 VERSION_NOTES: tuple[tuple[str, str], ...] = (
+    ("v2.6.13", "精进周额度消耗预测算法：新增多晚作息习惯推断、强制 5h 冷却不衰减周速率保护、5h↔周额度实测比例上限、极低 5h 剩余稳定化与睡眠后滚动窗口模拟。"),
     ("v2.6.12", "新增轻量“检查更新”提示（右键手动 + 每 24 小时静默检查），并修复深色液态/磨砂玻璃在浅色背景上文字发灰看不清的问题。"),
     ("v2.6.11", "悬停详情面板支持丝滑跟随鼠标横向移动（含屏幕边界防裁切），新增淡入上浮/淡出小动画与 ~60fps 动效调度，并提升悬停玻璃卡片可读性。"),
     ("v2.6.10", "彻底修复磨砂玻璃与液态玻璃在 Windows 11 上的直角模糊方框、阴影缺失与锯齿边框 Bug，改用 4x 抗锯齿圆角蒙版模糊与平滑高光。"),

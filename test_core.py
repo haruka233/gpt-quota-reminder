@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.12")
+        self.assertEqual(__version__, "2.6.13")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2045,6 +2045,124 @@ class TestUpdater2612(unittest.TestCase):
             raise TimeoutError("timed out")
         _, _, err4 = check_latest_release("2.6.12", fetcher=_timeout)
         self.assertIn("超时", err4)
+
+
+class TestWeekly2613(unittest.TestCase):
+    def test_tiny_short_remaining_stabilizes_budget(self):
+        from reminder_engine import limit_weekly
+
+        now = dt.datetime(2026, 12, 28, 11, 0).timestamp()
+        short_reset = now + 2 * 3600
+        cycle_start = short_reset - 5 * 3600
+        # 98% used over 3.0h active => true cycle budget ~ 11020s; noisy 60s ETA * 50 would wrongly collapse to 3000s.
+        short_samples = [[cycle_start + 600, 10.0], [now, 98.0]]
+        snap = _make_snapshot(98.0, short_reset, 50.0, now + 24 * 3600, now=now)
+        preds = {
+            "primary": WindowPrediction("primary", 60.0, 60.0, True, 0.0, 2, last_change=now),
+            "secondary": WindowPrediction("secondary", 5.0, 10 * 3600, True, 0.0, 5, last_change=now),
+        }
+        limit_weekly(preds, snap.windows, now, short_samples=short_samples)
+        # 3000s budget would require >= 12 cycles (~60h); stabilized ~3h budget finishes far sooner.
+        self.assertIsNotNone(preds["secondary"].seconds_to_empty)
+        self.assertLess(preds["secondary"].seconds_to_empty, 24 * 3600)
+
+    def test_forced_5h_cooldown_and_ratio_cap(self):
+        from reminder_engine import estimate_weekly_per_short_ratio, limit_weekly
+
+        t0 = dt.datetime(2026, 12, 28, 8, 12).timestamp()
+        t_now = t0 + 4 * 3600
+        short_reset = t0 + 5 * 3600
+        week_reset = t0 + 7 * 86400
+        cs = [[t0 + 300 * i, round(min(100.0, i * 4.17), 1)] for i in range(25)]
+        cw = [[t0 + 300 * i, round(i * 0.695, 1)] for i in range(25)]
+        ratio = estimate_weekly_per_short_ratio(cs, cw, short_reset)
+        self.assertIsNotNone(ratio)
+        self.assertAlmostEqual(ratio, 0.167, places=2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = ReminderEngine(Path(tmp) / "state.json")
+            snap = _make_snapshot(100.0, short_reset, 16.7, week_reset, now=t_now)
+            snap.recent_samples = {"primary": cs, "secondary": cw}
+            details = eng.get_predictions_detail(snap, now=t_now)
+            wpred = details["secondary"]
+            # Forced 5h wait must NOT decay weekly burn_rate down from ~8.3%/h active pace
+            self.assertGreaterEqual(wpred.burn_rate_per_hour, 7.5)
+            # Ratio cap forces ~5 full 5h cycles + soft rest => well over 25h wall time
+            self.assertIsNotNone(wpred.seconds_to_empty)
+            self.assertGreater(wpred.seconds_to_empty, 25 * 3600)
+
+    def test_rolling_5h_window_waits_for_wake(self):
+        from reminder_engine import limit_weekly
+
+        now = dt.datetime(2026, 12, 28, 22, 0).timestamp()
+        short_reset = dt.datetime(2026, 12, 29, 1, 0).timestamp()
+        week_reset = dt.datetime(2026, 12, 31, 22, 0).timestamp()
+        # 5h exhausted; if cycle starts ticking at 01:00 mid-sleep it would expire at 06:00,
+        # whereas rolling window waits until wake (~07:30) and preserves full availability.
+        snap = _make_snapshot(100.0, short_reset, 60.0, week_reset, now=now)
+        short_samples = [[short_reset - 5 * 3600, 10.0], [short_reset - 3 * 3600, 100.0]]
+        preds = {"secondary": WindowPrediction("secondary", 10.0, 4 * 3600, True, 0.0, 4, last_change=now - 3600)}
+        limit_weekly(preds, snap.windows, now, short_samples=short_samples)
+        wp = preds["secondary"]
+        self.assertTrue(wp.will_exhaust_before_reset)
+        self.assertIsNotNone(wp.seconds_to_empty)
+        # Should finish around late morning next day (~13h-16h from 22:00), not pushed an extra 5h cycle.
+        self.assertLess(wp.seconds_to_empty, 17 * 3600)
+
+    def test_elapsed_short_reset_keeps_weekly_prediction(self):
+        from reminder_engine import limit_weekly
+
+        now = dt.datetime(2026, 12, 28, 13, 15).timestamp()
+        snap = _make_snapshot(100.0, now - 60, 80.0, now + 4 * 3600, now=now)
+        preds = {"secondary": WindowPrediction("secondary", 10.0, 2 * 3600, True, 0.0, 4, last_change=now - 600)}
+        limit_weekly(preds, snap.windows, now)
+        self.assertIn("secondary", preds)
+        self.assertTrue(preds["secondary"].will_exhaust_before_reset)
+        self.assertAlmostEqual(preds["secondary"].seconds_to_empty, 2 * 3600, delta=60)
+
+    def test_infer_rest_shift_multi_night(self):
+        from reminder_engine import activity_weight, infer_rest_shift
+
+        base = dt.datetime(2026, 12, 25, 12, 0).timestamp()
+        # Only 1 night => fallback 0.0
+        one_night = [
+            [base, 10.0],
+            [base + 14 * 3600, 20.0],  # 02:00
+            [base + 22 * 3600, 25.0],  # 10:00
+        ]
+        self.assertEqual(infer_rest_shift(one_night), 0.0)
+        # 2 consecutive nights sleeping 02:00 -> 10:00 => +2.0h shift
+        two_nights = one_night + [
+            [base + 38 * 3600, 35.0],  # next day 02:00
+            [base + 46 * 3600, 40.0],  # next day 10:00
+        ]
+        shift = infer_rest_shift(two_nights)
+        self.assertAlmostEqual(shift, 2.0, delta=0.25)
+        self.assertLess(activity_weight(dt.datetime(2026, 12, 28, 9, 0).timestamp(), default_shift=shift), 0.2)
+        self.assertEqual(activity_weight(dt.datetime(2026, 12, 28, 13, 0).timestamp(), default_shift=shift), 1.0)
+
+    def test_weekly_wobble_tolerance_and_projected_floor(self):
+        from reminder_engine import limit_weekly
+
+        # 0.7% rebound on weekly window (e.g. rounding/source jitter) keeps prediction alive
+        pts = [[1000.0, 70.0], [3100.0, 73.5], [5200.0, 76.7]]
+        p_wobble = estimate_prediction_from_samples(
+            pts, 76.0, 24 * 3600, window_key="secondary", window_minutes=10080, now=5300.0
+        )
+        self.assertIsNotNone(p_wobble)
+        # Real drop (> 1.0%) still invalidates prediction
+        p_reset = estimate_prediction_from_samples(
+            pts, 70.0, 24 * 3600, window_key="secondary", window_minutes=10080, now=5300.0
+        )
+        self.assertIsNone(p_reset)
+
+        # Near-boundary non-exhausting case must not display contradictory 0.0% remaining
+        now = dt.datetime(2026, 12, 28, 10, 0).timestamp()
+        snap = _make_snapshot(0.0, None, 99.0, now + 3600, now=now)
+        preds = {"secondary": WindowPrediction("secondary", 1.0, 3610.0, True, 0.0, 3, last_change=now)}
+        limit_weekly(preds, snap.windows, now)
+        self.assertFalse(preds["secondary"].will_exhaust_before_reset)
+        self.assertGreaterEqual(preds["secondary"].projected_remaining_at_reset, 0.1)
 
 
 if __name__ == "__main__":
