@@ -368,6 +368,43 @@ def draw_text_shadowed(
     draw.text(pos, text, font=font, fill=fill, anchor=anchor)
 
 
+def quota_bar_gradient(
+    remaining: float | None,
+    reset_elapsed: bool,
+    will_exhaust: bool,
+    light: bool,
+    muted: bool,
+    alpha: int = 255,
+) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int], tuple[int, int, int, int]]:
+    """Return a theme-aware 3-stop horizontal gradient (start, mid, end) for any quota state."""
+    a = max(0, min(255, int(round(alpha))))
+    if muted:
+        if light:
+            return (148, 163, 184, a), (100, 116, 139, a), (71, 85, 105, a)
+        return (107, 114, 128, a), (156, 163, 175, a), (203, 213, 225, a)
+    if remaining is None:
+        return (100, 116, 139, a), (148, 163, 184, a), (100, 116, 139, a)
+    if (not reset_elapsed) and will_exhaust and remaining >= 30:
+        if light:
+            return (5, 150, 105, a), (234, 179, 8, a), (249, 115, 22, a)
+        return (16, 185, 129, a), (250, 204, 21, a), (251, 146, 60, a)
+    if reset_elapsed or remaining >= 70:
+        if light:
+            return (13, 148, 136, a), (16, 185, 129, a), (74, 222, 128, a)
+        return (20, 184, 166, a), (52, 211, 153, a), (134, 239, 172, a)
+    if remaining >= 30:
+        if light:
+            return (180, 83, 9, a), (245, 158, 11, a), (252, 211, 77, a)
+        return (217, 119, 6, a), (251, 191, 36, a), (254, 240, 138, a)
+    if remaining > 10:
+        if light:
+            return (194, 65, 12, a), (234, 88, 12, a), (251, 146, 60, a)
+        return (234, 88, 12, a), (251, 146, 60, a), (253, 186, 116, a)
+    if light:
+        return (185, 28, 28, a), (220, 38, 38, a), (249, 115, 22, a)
+    return (239, 68, 68, a), (248, 113, 113, a), (251, 146, 60, a)
+
+
 def composite_gradient_pill(
     canvas: Image.Image,
     x1: int,
@@ -378,8 +415,10 @@ def composite_gradient_pill(
     track: tuple[int, int, int, int],
     color_start: tuple[int, int, int, int],
     color_end: tuple[int, int, int, int],
+    color_mid: tuple[int, int, int, int] | None = None,
+    gloss: bool = True,
 ) -> None:
-    """Alpha-composite a rounded track and smooth horizontal gradient progress fill onto canvas."""
+    """Alpha-composite a rounded track and smooth 2- or 3-stop gradient pill with soft sheen."""
     h = max(2, y2 - y1)
     rad = h // 2
     ov = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
@@ -390,23 +429,50 @@ def composite_gradient_pill(
         fw = max(h, int(round(total * max(0.0, min(100.0, float(pct))) / 100.0)))
         fx2 = min(x2, x1 + fw)
         bar_w = max(1, fx2 - x1)
-        if color_start == color_end or bar_w <= 2:
+        if color_start == color_end and (color_mid is None or color_mid == color_start):
+            od.rounded_rectangle((x1, y1, fx2, y2), radius=rad, fill=color_start)
+        elif bar_w <= 2:
             od.rounded_rectangle((x1, y1, fx2, y2), radius=rad, fill=color_start)
         else:
             grad_strip = Image.new("RGBA", (bar_w, 1), (0, 0, 0, 0))
             px = grad_strip.load()
+            mid_c = color_mid
             for i in range(bar_w):
                 t = i / (bar_w - 1)
-                r = int(round(color_start[0] + (color_end[0] - color_start[0]) * t))
-                g = int(round(color_start[1] + (color_end[1] - color_start[1]) * t))
-                b = int(round(color_start[2] + (color_end[2] - color_start[2]) * t))
-                a = int(round(color_start[3] + (color_end[3] - color_start[3]) * t))
+                if mid_c is None:
+                    c0, c1, u = color_start, color_end, t
+                elif t <= 0.5:
+                    c0, c1, u = color_start, mid_c, t * 2.0
+                else:
+                    c0, c1, u = mid_c, color_end, (t - 0.5) * 2.0
+                r = int(round(c0[0] + (c1[0] - c0[0]) * u))
+                g = int(round(c0[1] + (c1[1] - c0[1]) * u))
+                b = int(round(c0[2] + (c1[2] - c0[2]) * u))
+                a = int(round(c0[3] + (c1[3] - c0[3]) * u))
                 px[i, 0] = (r, g, b, a)
             grad = grad_strip.resize((bar_w, h), Image.Resampling.NEAREST)
             mask = Image.new("L", (bar_w, h), 0)
             ImageDraw.Draw(mask).rounded_rectangle((0, 0, bar_w - 1, h - 1), radius=rad, fill=255)
+            bar_img = Image.new("RGBA", (bar_w, h), (0, 0, 0, 0))
+            bar_img.paste(grad, (0, 0), mask)
+            if gloss and h >= 5 and bar_w >= h + 2:
+                sheen_h = max(2, int(round(h * 0.36)))
+                sheen_alpha = min(60, int(round(max(color_start[3], color_end[3]) * 0.24)))
+                if sheen_alpha > 0:
+                    sheen = Image.new("RGBA", (bar_w, h), (0, 0, 0, 0))
+                    sd = ImageDraw.Draw(sheen)
+                    pad_x = max(1, h // 4)
+                    sd.rounded_rectangle(
+                        (pad_x, 1, max(pad_x, bar_w - pad_x - 1), min(h - 2, sheen_h)),
+                        radius=max(1, sheen_h // 2),
+                        fill=(255, 255, 255, sheen_alpha),
+                    )
+                    # Clip specular highlight inside the rounded pill mask.
+                    clipped_sheen = Image.new("RGBA", (bar_w, h), (0, 0, 0, 0))
+                    clipped_sheen.paste(sheen, (0, 0), mask)
+                    bar_img = Image.alpha_composite(bar_img, clipped_sheen)
             bar_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-            bar_layer.paste(grad, (x1, y1), mask)
+            bar_layer.paste(bar_img, (x1, y1), bar_img)
             ov = Image.alpha_composite(ov, bar_layer)
     canvas.alpha_composite(ov)
 

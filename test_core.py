@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.13")
+        self.assertEqual(__version__, "2.6.14")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2163,6 +2163,38 @@ class TestWeekly2613(unittest.TestCase):
         limit_weekly(preds, snap.windows, now)
         self.assertFalse(preds["secondary"].will_exhaust_before_reset)
         self.assertGreaterEqual(preds["secondary"].projected_remaining_at_reset, 0.1)
+
+
+class TestGradient2614(unittest.TestCase):
+    def test_quota_bar_gradient_and_pill_render(self):
+        from PIL import Image
+        from glass_ui import composite_gradient_pill, quota_bar_gradient
+
+        for light in (True, False):
+            for pct, el, will, mut in (
+                (88, False, False, False),
+                (82, False, True, False),
+                (55, False, False, False),
+                (25, False, False, False),
+                (8, False, False, False),
+                (70, False, False, True),
+            ):
+                c0, cm, c1 = quota_bar_gradient(pct, el, will, light, mut, alpha=230)
+                self.assertEqual(c0[3], 230)
+                self.assertEqual(cm[3], 230)
+                self.assertEqual(c1[3], 230)
+                self.assertNotEqual(c0[:3], c1[:3])
+
+        canvas = Image.new("RGBA", (220, 30), (0, 0, 0, 0))
+        c0, cm, c1 = quota_bar_gradient(82, False, True, False, False, alpha=255)
+        composite_gradient_pill(canvas, 10, 8, 210, 22, 82, (255, 255, 255, 40), c0, c1, color_mid=cm)
+        # Middle row spans start->mid->end with many distinct RGB colors
+        row_colors = {canvas.getpixel((x, 15))[:3] for x in range(18, 165)}
+        self.assertGreater(len(row_colors), 20)
+        # Edge percentages (None, 0, 1, 100) never raise
+        for edge in (None, 0.0, 1.0, 100.0):
+            edge_cv = Image.new("RGBA", (120, 20), (0, 0, 0, 0))
+            composite_gradient_pill(edge_cv, 4, 4, 116, 16, edge, (0, 0, 0, 40), c0, c1, color_mid=cm)
 
 
 if __name__ == "__main__":

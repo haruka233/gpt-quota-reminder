@@ -16,7 +16,7 @@ from codex_reader import (
     format_reset_time,
 )
 import material
-from glass_ui import GlassTooltip, HitRect, LayeredGlassWindow, composite_gradient_pill, draw_brand_logo, draw_fluent_icon, draw_shadow_rounded_rect, load_font
+from glass_ui import GlassTooltip, HitRect, LayeredGlassWindow, composite_gradient_pill, draw_brand_logo, draw_fluent_icon, draw_shadow_rounded_rect, load_font, quota_bar_gradient
 from monitors import (
     bottom_right_on_monitor,
     clamp_to_monitor,
@@ -707,17 +707,8 @@ class FloatingWidget:
     def _bar_gradient(
         self, rem_b: float, el_b: bool, will_b: bool, light: bool, muted: bool
     ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
-        ac_b = _accent_rgba(rem_b, el_b, light, muted)
-        if not el_b and will_b and not muted and rem_b >= 30:
-            return ac_b, ((245, 158, 11, 255) if light else (251, 191, 36, 255))
-        if not el_b and rem_b >= 70 and not muted:
-            return ac_b, ((16, 185, 129, 255) if light else (110, 231, 183, 255))
-        if not el_b and rem_b <= 10 and not muted:
-            return (
-                ((220, 38, 38, 255) if light else (248, 113, 113, 255)),
-                ((234, 88, 12, 255) if light else (251, 146, 60, 255)),
-            )
-        return ac_b, ac_b
+        c_start, _c_mid, c_end = quota_bar_gradient(rem_b, el_b, will_b, light, muted)
+        return c_start, c_end
 
     def render_image(self, snapshot: QuotaSnapshot | None, muted: bool, now: float, scale: float) -> tuple[Image.Image, list[HitRect], list[HitRect]]:
         light = self._is_light()
@@ -1165,8 +1156,8 @@ class FloatingWidget:
                 el_b = bool(wdata_b.resets_at is not None and now >= wdata_b.resets_at)
                 rem_b = 100.0 if el_b else wdata_b.raw_remaining_percent
                 _secs_b, will_b, _rate_b, proj_b = _unpack_prediction(self._predictions.get(key))
-                c_start, c_end = self._bar_gradient(rem_b, el_b, will_b, light, muted)
-                composite_gradient_pill(img, inner_l, bar_y1, inner_r, bar_y2, rem_b, pal["track"], c_start, c_end)
+                c_start, c_mid, c_end = quota_bar_gradient(rem_b, el_b, will_b, light, muted)
+                composite_gradient_pill(img, inner_l, bar_y1, inner_r, bar_y2, rem_b, pal["track"], c_start, c_end, color_mid=c_mid)
                 if not el_b and not will_b and proj_b is not None and 1.5 < proj_b < rem_b - 1.5:
                     mk_ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
                     md = ImageDraw.Draw(mk_ov)
@@ -1196,8 +1187,8 @@ class FloatingWidget:
                     el_g = bool(wdata_g.resets_at is not None and now >= wdata_g.resets_at)
                     rem_g = 100.0 if el_g else wdata_g.raw_remaining_percent
                     _sg, will_g, _rg, proj_g = _unpack_prediction(gp.get(wkey))
-                    c_start, c_end = self._bar_gradient(rem_g, el_g, will_g, light, muted)
-                    composite_gradient_pill(img, inner_l, by1, inner_r, by2, rem_g, pal["track"], c_start, c_end)
+                    c_start, c_mid, c_end = quota_bar_gradient(rem_g, el_g, will_g, light, muted)
+                    composite_gradient_pill(img, inner_l, by1, inner_r, by2, rem_g, pal["track"], c_start, c_end, color_mid=c_mid)
                     if not el_g and not will_g and proj_g is not None and 1.5 < proj_g < rem_g - 1.5:
                         mk_ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
                         md = ImageDraw.Draw(mk_ov)
@@ -1219,13 +1210,13 @@ class FloatingWidget:
                     el_g = bool(wdata_g.resets_at is not None and now >= wdata_g.resets_at)
                     rem_g = 100.0 if el_g else wdata_g.raw_remaining_percent
                     _sg, will_g, _rg, proj_g = _unpack_prediction(gp.get(wkey))
-                    c_start, c_end = self._bar_gradient(rem_g, el_g, will_g, light, muted)
+                    c_start, c_mid, c_end = quota_bar_gradient(rem_g, el_g, will_g, light, muted)
                     bar_l = (gx1 + int(round(30 * scale))) * ss
                     bar_r = (gx2 - int(round(54 * scale))) * ss
                     row_cy = gy1 + int(round((39 if wi == 0 else 60) * scale))
                     by1 = (row_cy - int(round(2.5 * scale))) * ss
                     by2 = by1 + int(round(5 * scale * ss))
-                    composite_gradient_pill(img, bar_l, by1, bar_r, by2, rem_g, pal["track"], c_start, c_end)
+                    composite_gradient_pill(img, bar_l, by1, bar_r, by2, rem_g, pal["track"], c_start, c_end, color_mid=c_mid)
                     if not el_g and not will_g and proj_g is not None and 1.5 < proj_g < rem_g - 1.5:
                         mk_ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
                         md = ImageDraw.Draw(mk_ov)

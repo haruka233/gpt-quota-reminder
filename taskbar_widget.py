@@ -20,6 +20,7 @@ from glass_ui import (
     draw_text_shadowed,
     draw_tiny_caret,
     load_font,
+    quota_bar_gradient,
 )
 from monitors import (
     get_dpi_for_monitor,
@@ -633,9 +634,9 @@ class TaskbarStrip:
             ys = (int(round(sh * 0.23)), int(round(sh * 0.655)))
             bar_ys = (int(round(sh * 0.46)), int(round(sh * 0.885)))
 
-        bar_h = max(2, int(round(2.0 * scale * ss)))
-        bar_track_a = 48 if (self._hovered or self._taskbar_style == "glass") else 30
-        bar_fill_a = 232 if (self._hovered or self._taskbar_style == "glass") else 156
+        bar_h = max(3, int(round(2.8 * scale * ss)))
+        bar_track_a = 52 if (self._hovered or self._taskbar_style == "glass") else 36
+        bar_fill_a = 242 if (self._hovered or self._taskbar_style == "glass") else 208
         bar_track = (15, 23, 42, bar_track_a) if light else (255, 255, 255, bar_track_a + 8)
         warn_cd_fg = _hex_rgba("#b45309" if light else "#fcd34d")
         marker_fg = (255, 255, 255, 235)
@@ -671,17 +672,8 @@ class TaskbarStrip:
                 bx2 = x_right
                 by1 = by - bar_h // 2
                 by2 = by1 + bar_h
-                c = _accent_rgba(rem, elapsed, light, muted)
-                if warn_cd and not muted and rem is not None and rem >= 30:
-                    c_start = (c[0], c[1], c[2], bar_fill_a)
-                    c_end = (245, 158, 11, bar_fill_a) if light else (251, 191, 36, bar_fill_a)
-                elif rem is not None and rem >= 70 and not muted:
-                    c_start = (c[0], c[1], c[2], bar_fill_a)
-                    c_end = (16, 185, 129, bar_fill_a) if light else (110, 231, 183, bar_fill_a)
-                else:
-                    c_start = (c[0], c[1], c[2], bar_fill_a)
-                    c_end = c_start
-                composite_gradient_pill(img, bx1, by1, bx2, by2, rem, bar_track, c_start, c_end)
+                c_start, c_mid, c_end = quota_bar_gradient(rem, elapsed, warn_cd, light, muted, alpha=bar_fill_a)
+                composite_gradient_pill(img, bx1, by1, bx2, by2, rem, bar_track, c_start, c_end, color_mid=c_mid)
                 if marker_pct is not None and marker_pct > 1.0 and not muted:
                     ov_m = Image.new("RGBA", img.size, (0, 0, 0, 0))
                     md = ImageDraw.Draw(ov_m)
