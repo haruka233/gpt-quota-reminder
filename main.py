@@ -489,8 +489,8 @@ def run_doctor(cfg: dict[str, Any]) -> int:
             patch_status = "正常"
             heal_note = ""
         elif cli_healthy:
-            patch_status = "无需处理"
-            heal_note = "（官方 CLI 同步正常，可忽略旧快照导出补丁）"
+            patch_status = "缺少补丁"
+            heal_note = "（官方 CLI 额度同步正常，但不含套餐字段；如需显示 Antigravity plan 徽章需补回导出补丁）"
         else:
             patch_status = "需补回"
             heal_note = ""

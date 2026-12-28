@@ -1,5 +1,9 @@
 # 版本记录
 
+## [v2.6.8](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.8) · 修正自检提示
+
+- 修正 `--doctor` 自检报告中导出补丁的提示：官方 `agy.exe` CLI 虽可正常同步额度，但不返回套餐字段；缺少导出补丁时会明确提示“如需显示 Antigravity plan 徽章需补回导出补丁”。
+
 ## [v2.6.7](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.7) · 状态存储与自检优化
 
 - 修复空闲滚动窗口（已用 `0%` 且无提醒）每次查询都会在 `state.json` 新建周期记录并反复落盘的问题，并自动清理超过 6 小时的遗留空记录。
