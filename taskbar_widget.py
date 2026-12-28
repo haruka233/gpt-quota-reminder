@@ -345,22 +345,6 @@ class TaskbarStrip:
         mons = list_monitors()
         mon = get_preferred_monitor(self._preferred_monitor, mons)
         scale = (get_dpi_for_monitor(mon) / 96.0) if mon else 1.0
-        if self._hover_part == "agy_switch" and self._agy_chip_rect is not None and self._agy_snapshot and self._agy_snapshot.available:
-            ag, _idx = select_agy_group(self._agy_snapshot, self._agy_active_group)
-            cur_lbl = compact_group_label(ag.name, ag.id) if ag else "Gemini"
-            cx1, cy1, cx2, cy2 = self._agy_chip_rect
-            mode_s = " · 自动轮播中" if self._agy_auto_cycle else ""
-            self._tooltip.show(
-                f"点击切换 Gemini / Claude（当前：{cur_lbl}{mode_s}）",
-                ax + cx1,
-                ay + cy1,
-                max(1, cx2 - cx1),
-                light=light,
-                scale=scale,
-                anchor_h=max(1, cy2 - cy1),
-                center_on_anchor=True,
-            )
-            return
         if self._show_agy:
             sections, hint = build_taskbar_tooltip_sections(
                 self._snapshot,
@@ -372,6 +356,11 @@ class TaskbarStrip:
                 self._predictions,
                 self._agy_predictions,
             )
+            if self._hover_part == "agy_switch" and self._agy_snapshot and self._agy_snapshot.available:
+                ag, _ = select_agy_group(self._agy_snapshot, self._agy_active_group)
+                if ag:
+                    label = compact_group_label(ag.name, ag.id)
+                    hint = ("轮播 · " if self._agy_auto_cycle else "") + f"{label} · 点击切换模型"
             self._tooltip.show_multi_card(
                 sections, hint, ax, ay, aw, light=light, scale=scale, cursor_sx=self._cursor_sx
             )
@@ -404,18 +393,19 @@ class TaskbarStrip:
             self._cursor_sx = None
         new_part = ("agy_switch" if (new_h and self._in_agy_chip(lx, ly)) else ("body" if new_h else None))
         if new_h == self._hovered and new_part == self._hover_part:
-            if new_h and self._tooltip_shown and new_part == "body" and self._cursor_sx is not None:
+            if new_h and self._tooltip_shown and self._cursor_sx is not None:
                 self._tooltip.follow_cursor(self._cursor_sx)
             return
-        part_changed = new_part != self._hover_part
+        entering = new_h and not self._hovered
         self._hovered = new_h
         self._hover_part = new_part
         self._glass.set_cursor_hand(new_h)
-        if new_h and part_changed:
+        if entering:
             if self._glass._accent:
                 material.warmup()
-            self._cancel_tooltip(fade_out=False)
             self._hover_since = time.monotonic()
+        elif new_h and self._tooltip_shown:
+            self._tooltip.follow_cursor(self._cursor_sx)
         elif not new_h:
             self._cancel_tooltip(fade_out=True)
         self.refresh_view(

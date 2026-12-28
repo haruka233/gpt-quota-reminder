@@ -29,20 +29,37 @@ class Attribute(c.Structure):
     _fields_ = [("id",I),("ptr",P),("size",c.c_size_t)]
 
 def native(hwnd, size, pad, radius, on):
-    """Clear legacy Win32 blur regions (which clip as sharp squares on Win11) and report software glass support."""
+    """Use the desktop compositor for live blur. Always retain per-pixel transparency."""
     if not hwnd:
         return False
-    policy = (I*4)(0, 0, 0, 0)
-    arg = Attribute(19, c.cast(policy, P), c.sizeof(policy))
+    active = bool(on and enabled())
+    def policy(state):
+        values = (I*4)(state, 0, 0, 0)
+        arg = Attribute(19, c.cast(values, P), c.sizeof(values))
+        return bool(user.SetWindowCompositionAttribute(P(hwnd), c.byref(arg)))
+
+    # Clip the blur to the rounded body, including on multi-monitor desktops.
+    user.SetWindowRgn(P(hwnd), None, False)
     try:
-        user.SetWindowCompositionAttribute(P(hwnd), c.byref(arg))
-    except AttributeError:
+        if not active:
+            policy(0)
+            return False
+        gdi.CreateRoundRectRgn.restype = P
+        w, h = size
+        d = max(2, round(2 * radius))
+        region = gdi.CreateRoundRectRgn(pad, pad, w-pad+1, h-pad+1, d, d)
+        if region:
+            if user.SetWindowRgn(P(hwnd), P(region), False):
+                # Windows owns the region after a successful SetWindowRgn.
+                if policy(3):  # ACCENT_ENABLE_BLURBEHIND
+                    return True
+            else:
+                gdi.DeleteObject(P(region))
+        policy(0)
+    except (AttributeError, OSError):
         pass
-    try:
-        user.SetWindowRgn(P(hwnd), None, True)
-    except Exception:
-        pass
-    return bool(on and enabled())
+    user.SetWindowRgn(P(hwnd), None, False)
+    return active
 
 @lru_cache(maxsize=16)
 def rounded_mask(size, pad, radius):

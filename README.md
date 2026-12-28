@@ -8,7 +8,7 @@
 | :---: | :---: |
 | [![浅色任务栏与双平台详情卡](docs/light.png)](docs/light.png) | [![深色任务栏与双平台详情卡](docs/dark.png)](docs/dark.png) |
 
-图中使用模拟额度，通过程序的实际界面代码绘制。点击图片可放大。
+v2.7.4 使用模拟额度与示例背景展示浅色液态玻璃和深色磨砂玻璃。点击图片可放大。
 
 **v2.6.6 图标**　内置 [Lobe Icons 2.13.0](https://www.npmjs.com/package/@lobehub/icons-static-png/v/2.13.0) 的 OpenAI、Gemini、Claude 和 Antigravity 图标（[MIT 许可](brand_assets/LICENSE.txt)）。仅用于识别对应服务，商标归各自权利人所有。本工具为独立项目，未经上述厂商背书。
 
@@ -62,7 +62,7 @@ py -3.12 -m venv .venv
 
 ## 数据和可选功能
 
-- 默认使用经典透明。液态玻璃为可选效果，打开卡片时可能在内存中采样局部背景并做短时 GPU 折射。
+- 默认使用经典透明。液态玻璃为可选效果，打开卡片时可能在内存中采样局部背景并做短时 GPU 折射。液态和磨砂均实时透出背后变化，系统模糊效果取决于 Windows 版本与透明设置。经过 Gemini / Claude 图标时，悬停详情保持展开，点击可切换模型。
 - 本机设置、日志和额度历史位于 config.json 和 data/，不要上传这些文件。分享诊断输出前请检查本机路径、使用记录等信息。
 - Notion 交接可选。配置环境变量 NOTION_HANDOFF_PAGE_ID（页面 ID）和 NOTION_TOKEN 后，交接功能可以向指定页面写入记录。未配置密钥时记录保存在本地。
 - 公开版默认关闭第三方插件导出补丁的自动修复。手动运行 restore_agy_export.py 可能修改已安装的插件文件，通常无需运行。

@@ -292,17 +292,17 @@ def draw_shadow_rounded_rect(
     if cur_mode == "liquid":
         if is_dark:
             floor = 198 if min_glass_alpha is None else int(min_glass_alpha)
-            fill = (*fill[:3], max(floor, fill[3] - (32 if min_glass_alpha is None else 50)))
+            fill = (*fill[:3], max(floor, fill[3] - 84))
         else:
-            floor = 116 if min_glass_alpha is None else int(min_glass_alpha)
-            fill = (*fill[:3], max(floor, fill[3] - 80))
+            floor = 100 if min_glass_alpha is None else int(min_glass_alpha)
+            fill = (*fill[:3], max(floor, fill[3] - 110))
     elif cur_mode == "frost":
         if is_dark:
-            floor = max(206, int(min_glass_alpha or 0))
-            fill = (*fill[:3], max(floor, fill[3] - 12))
+            floor = 206 if min_glass_alpha is None else int(min_glass_alpha)
+            fill = (*fill[:3], max(floor, fill[3] - 54))
         else:
-            floor = 124 if min_glass_alpha is None else int(min_glass_alpha)
-            fill = (*fill[:3], max(floor, fill[3] - 46))
+            floor = max(132, int(min_glass_alpha or 0))
+            fill = (*fill[:3], max(floor, fill[3] - 84))
     key = (width, height, pad, radius, fill, border, shadow_alpha, shadow_blur, scale, cur_mode)
     cached = _shadow_base_cache.get(key)
     if cached is not None:
@@ -711,7 +711,7 @@ class LayeredGlassWindow:
         self._wndproc_ref = WNDPROC(self._wnd_proc)
         self.hwnd: int = 0
         self._create_window()
-        self._material_key = self._base = self._rim = self._persistent_rim = self._backdrop = self._spot = None
+        self._material_key = self._base = self._rim = self._spot = None
         self._composed = None
         self._slide = None
         self._last_spot = None
@@ -774,7 +774,7 @@ class LayeredGlassWindow:
         self._show_rim = bool(show_rim)
         if key != self._material_key:
             self._pad, self._radius = pad, radius
-            self._slide = self._rim = self._persistent_rim = self._backdrop = None
+            self._slide = self._rim = None
             self.animating = False
             self._material_key = key
             self._accent = material.native(self.hwnd, image.size, pad, radius,
@@ -790,18 +790,12 @@ class LayeredGlassWindow:
     def _compose_frame(self, fade: float = 0.0) -> Image.Image:
         frame = self._base
         if self._accent and material.mode in ("frost", "liquid"):
-            if self._backdrop is not None and self._backdrop.size == self._base.size:
-                frame = self._backdrop.copy()
-                frame.alpha_composite(self._base)
-            else:
-                frame = self._base.copy()
+            frame = self._base.copy()
             if material.mode == "liquid":
                 if self._rim is not None and fade > 0:
                     rim = self._rim.copy()
                     rim.putalpha(rim.getchannel("A").point(lambda a: round(a * fade)))
                     frame.alpha_composite(rim)
-                elif self._persistent_rim is not None and self._persistent_rim.size == frame.size:
-                    frame.alpha_composite(self._persistent_rim)
                 if self._show_rim:
                     is_light_base = True
                     try:
@@ -882,7 +876,7 @@ class LayeredGlassWindow:
                 self._visible = False
                 self._follow_active = False
                 self._open_anim = False
-                self._slide = self._rim = self._persistent_rim = self._backdrop = self._spot = self._last_spot = None
+                self._slide = self._rim = self._spot = self._last_spot = None
                 if self.hwnd:
                     _user32.ShowWindow(self.hwnd, SW_HIDE)
             self._update_anim_flag()
@@ -923,13 +917,8 @@ class LayeredGlassWindow:
                 self._paint(1.0 - t * t, lift, alpha)
             if t >= 1.0:
                 self._open_anim = False
-                if self._rim is not None and material.mode == "liquid" and (self._is_card or self._is_tooltip):
-                    # Keep computed GPU optical refraction lens alive while card/tooltip stays open
-                    self._persistent_rim = self._rim
                 self._rim = None
                 self._cur_alpha = 255
-                if self._persistent_rim is not None:
-                    self._paint(0.0, 0, 255)
         elif moved_x and self.hwnd:
             _user32.SetWindowPos(self.hwnd, 0, self._x, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)
 
@@ -983,9 +972,9 @@ class LayeredGlassWindow:
             _user32.ReleaseDC(None, screen_dc)
 
     def move(self, x: int, y: int) -> None:
-        if self.animating or self._backdrop is not None or self._persistent_rim is not None:
+        if self.animating:
             self._open_anim = self._hiding = self._follow_active = False
-            self._slide = self._rim = self._persistent_rim = self._backdrop = None
+            self._slide = self._rim = None
             self._update_anim_flag()
             self._paint()
         self._x, self._y = int(x), int(y)
@@ -1005,34 +994,19 @@ class LayeredGlassWindow:
                 self._update_anim_flag()
                 return
             self._hiding = False
-            self._persistent_rim = self._backdrop = self._spot = self._last_spot = None
+            self._spot = self._last_spot = None
             self._update_anim_flag()
         else:
             was_hiding = self._hiding
             self._hiding = False
             if (not self._visible or was_hiding) and self._base is not None:
-                if self._accent and material.mode in ("frost", "liquid") and (self._is_card or self._is_tooltip):
-                    is_liq = material.mode == "liquid"
-                    self._backdrop = material.sample_backdrop(
-                        self._x,
-                        self._y,
-                        self._base.size,
-                        self._pad,
-                        self._radius,
-                        blur_radius=(2.8 if self._is_card else 4.0) if is_liq else 13.0,
-                        add_grain=(not is_liq),
-                        liquid_lens=is_liq,
-                    )
-                allow_lens = self._is_card or (self._is_tooltip and (self._base.size[1] - 2 * self._pad) >= 72)
-                if self._accent and material.mode == "liquid" and allow_lens:
-                    self._persistent_rim = material.opening_rim(self._x, self._y, self._base.size, self._pad, self._radius)
-                else:
-                    self._persistent_rim = None
+                # Never freeze the desktop behind a visible card. Use a brief
+                # refraction only on first opening, never recapture a fading window.
+                self._rim = None
                 if not self._strip and self._system_anim_enabled():
-                    if self._accent and material.mode == "liquid" and allow_lens:
-                        self._rim = self._persistent_rim
-                    else:
-                        self._rim = None
+                    if (self._accent and material.mode == "liquid" and not self._visible
+                            and (self._is_card or self._base.height - 2*self._pad >= 72)):
+                        self._rim = material.opening_rim(self._x, self._y, self._base.size, self._pad, self._radius)
                     self._open_dur = 0.18 if self._is_tooltip else 0.22
                     self._open_lift = 8 if self._is_tooltip else 10
                     self._start = time.monotonic()
@@ -1355,7 +1329,7 @@ class GlassTooltip:
             shadow_alpha=46 if light else 96,
             shadow_blur=5,
             scale=ss,
-            min_glass_alpha=(116 if light else 188) if is_liq else 216,
+            min_glass_alpha=(116 if light else 188) if is_liq else (154 if light else 186) if material.mode == "frost" else 216,
         )
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
@@ -1518,7 +1492,7 @@ class GlassTooltip:
             shadow_alpha=46 if light else 96,
             shadow_blur=5,
             scale=ss,
-            min_glass_alpha=(116 if light else 188) if is_liq else 216,
+            min_glass_alpha=(116 if light else 188) if is_liq else (154 if light else 186) if material.mode == "frost" else 216,
         )
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
@@ -1661,7 +1635,7 @@ class GlassTooltip:
             shadow_alpha=44 if light else 92,
             shadow_blur=4,
             scale=ss,
-            min_glass_alpha=(146 if light else 188) if is_liq else 216,
+            min_glass_alpha=(146 if light else 188) if is_liq else (154 if light else 186) if material.mode == "frost" else 216,
         )
         d = ImageDraw.Draw(img)
         tshadow = (255, 255, 255, 180) if light else (0, 0, 0, 185)

@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.7.3")
+        self.assertEqual(__version__, "2.7.4")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1733,6 +1733,53 @@ class TestGlass260(unittest.TestCase):
         tbev = material.glass_tile_bevel(120, 48, 12, light=True, hovered=False)
         self.assertEqual(tbev.size, (120, 48))
         self.assertGreater(tbev.getpixel((60, 0))[3], 0)
+
+    def test_hover_crossing_chip_keeps_detail_and_deadline(self):
+        from taskbar_widget import TaskbarStrip
+        bar = object.__new__(TaskbarStrip)
+        bar._glass = MagicMock(_accent=False)
+        bar._tooltip = MagicMock()
+        bar._show_agy = True
+        bar._agy_chip_rect = (217, 2, 255, 37)
+        bar._last_geom = (80, 40, 424, 38)
+        bar._hover_part = None
+        bar._hovered = bar._tooltip_shown = False
+        bar._snapshot = bar._agy_snapshot = None
+        bar._predictions = bar._agy_predictions = {}
+        bar._muted = False
+        bar.refresh_view = MagicMock()
+        bar._on_hover(210, 16)
+        deadline = bar._hover_since
+        bar._on_hover(221, 16)
+        self.assertEqual(bar._hover_since, deadline)
+        bar._tooltip_shown = True
+        for x in (230, 240, 280, 230, 208):
+            bar._on_hover(x, 16)
+            self.assertTrue(bar._tooltip_shown)
+            bar._tooltip.follow_cursor.assert_called_with(80+x)
+        bar._tooltip.hide.assert_not_called()
+        bar._on_hover(None, None)
+        bar._tooltip.hide.assert_called_once_with(fade_out=True)
+
+    def test_live_glass_never_holds_a_background_snapshot(self):
+        from glass_ui import LayeredGlassWindow
+        import material
+        from PIL import Image
+        win = object.__new__(LayeredGlassWindow)
+        win._base = Image.new("RGBA", (160,100), (25,32,45,152))
+        win._accent = win._is_card = True
+        win._strip = win._hiding = win._visible = win._follow_active = False
+        win.hwnd = win._x = win._y = 0
+        win._slide = None
+        win._pad, win._radius = 8, 12
+        win._system_anim_enabled = lambda: False
+        win._paint = MagicMock()
+        for mode in ("liquid", "frost"):
+            with patch.object(material, "mode", mode), patch.object(material, "sample") as sample:
+                win.set_visible(True)
+                sample.assert_not_called()
+                self.assertIsNone(getattr(win, "_backdrop", None))
+                win.set_visible(False)
 
     def test_tooltip_cursor_follow_and_animation_easing(self):
         from glass_ui import GlassTooltip, draw_shadow_rounded_rect

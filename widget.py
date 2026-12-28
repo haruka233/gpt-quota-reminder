@@ -87,6 +87,8 @@ def _palette(light: bool, opacity: float) -> dict[str, tuple[int, int, int, int]
     card_a = int(round(255 * op))
     is_liquid = (material.mode == "liquid" and material.enabled())
     tile_a = int(round(255 * ((0.42 if is_liquid else 0.58) if light else (0.08 if is_liquid else 0.085))))
+    if material.enabled() and material.mode in ("liquid", "frost") and light:
+        tile_a = 76 if is_liquid else 110
     if light:
         return {
             "card_fill": (248, 250, 254, card_a),
@@ -830,6 +832,7 @@ class FloatingWidget:
             radius=int(round(16 * scale)),
             fill=pal["card_fill"],
             border=pal["card_border"],
+            min_glass_alpha=None if light else (162 if material.mode == "liquid" else 182),
             shadow_alpha=58 if light else 112,
             shadow_blur=8,
             scale=ss,

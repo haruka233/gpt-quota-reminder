@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-__version__ = "2.7.3"
+__version__ = "2.7.4"
 import os
 import re
 
@@ -8,6 +8,7 @@ APP_NAME = "GPT/AGY额度"
 REPO_URL = "https://github.com/haruka233/gpt-quota-reminder"
 RELEASES_URL = f"{REPO_URL}/releases"
 VERSION_NOTES: tuple[tuple[str, str], ...] = (
+    ("v2.7.4", "液态与磨砂玻璃实时透视，鼠标经过 Gemini / Claude 时保留双平台详情，点击图标仍可切换模型。"),
     ("v2.7.3", "全面提升液态玻璃全视图文字对比度：加深浅色绿/琥珀/橙/灰文字、提亮深色悬浮框次要与状态色、为详情页/悬浮框/任务栏全部液态玻璃文字加上微弱防眩光阴影并适度补回通透底衬。"),
     ("v2.7.2", "修复单行小提示条文字被 GPU 折射带盖住发灰的问题：限制折射带不超过内高 28%、小尺寸提示条跳过全覆盖折射层并压轻高光带，同时加足内边距与文字对比度。"),
     ("v2.7.1", "升级液态玻璃悬浮框：解除 79% 实底限制，新增与详情栏同款的双区立体玻璃小瓷片与柔和 GPU 折射。"),

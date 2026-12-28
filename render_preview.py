@@ -1,7 +1,7 @@
 """Render README screenshots through the actual app with fictional quota data."""
 from pathlib import Path
 import tkinter as tk
-from PIL import Image
+from PIL import Image, ImageFilter, ImageDraw
 from test_core import _make_snapshot, AgySnapshot, AgyGroup, WindowPrediction
 from taskbar_widget import TaskbarStrip
 from widget import FloatingWidget
@@ -33,9 +33,23 @@ def render():
     for theme,bg in (("light","#e5effc"),("dark","#141c30")):
         card._theme=strip._theme=theme
         card._agy_active_group=strip._agy_active_group="gemini" if theme=="light" else "3p"
-        frame=Image.new("RGBA",(920,968),bg)
-        frame.alpha_composite(strip.render_image(gpt,False,now,848,76,96),(36,30))
-        frame.alpha_composite(card.render_image(gpt,False,now,2.0)[0],(30,118))
+        light = theme == "light"
+        material.set_mode("liquid" if light else "frost")
+        strip._taskbar_style = "glass"
+        frame = Image.new("RGBA", (920,968), bg)
+        # Synthetic wallpaper, no user desktop or live quota data.
+        draw = ImageDraw.Draw(frame)
+        draw.ellipse((-300, -340, 620, 620), fill="#8cc8ff" if light else "#0e6394")
+        draw.ellipse((460, 50, 1300, 950), fill="#bba4fe" if light else "#704294")
+        draw.ellipse((-80, 650, 1100, 1700), fill="#8de1db" if light else "#13726f")
+        frame = frame.filter(ImageFilter.GaussianBlur(96))
+        for window, layer, dest, pad, radius in (
+            (strip._glass, strip.render_image(gpt,False,now,848,76,96), (36,30), 0, 20),
+            (card._glass, card.render_image(gpt,False,now,2.0)[0], (30,118),24,32),
+        ):
+            window._base, window._accent = layer, True
+            window._pad, window._radius = pad, radius
+            frame.alpha_composite(window._compose_frame(), dest)
         frame.convert("RGB").save(folder/(theme+".png"))
     strip.destroy()
     card.destroy()
