@@ -286,6 +286,7 @@ class TaskbarStrip:
         self._muted = False
         self._hovered = False
         self._hover_part: str | None = None  # "body" | "agy_switch" | None
+        self._cursor_sx: int | None = None
         self._agy_chip_rect: tuple[int, int, int, int] | None = None
         self._press_part: str | None = None
         self._hover_since: float | None = None
@@ -320,10 +321,10 @@ class TaskbarStrip:
             return False
         return is_system_light_taskbar()
 
-    def _cancel_tooltip(self) -> None:
+    def _cancel_tooltip(self, fade_out: bool = False) -> None:
         self._hover_since = None
         self._tooltip_shown = False
-        self._tooltip.hide()
+        self._tooltip.hide(fade_out=fade_out)
 
     def _in_agy_chip(self, lx: int, ly: int) -> bool:
         if not self._show_agy or self._agy_chip_rect is None:
@@ -370,10 +371,14 @@ class TaskbarStrip:
                 self._predictions,
                 self._agy_predictions,
             )
-            self._tooltip.show_multi_card(sections, hint, ax, ay, aw, light=light, scale=scale)
+            self._tooltip.show_multi_card(
+                sections, hint, ax, ay, aw, light=light, scale=scale, cursor_sx=self._cursor_sx
+            )
         else:
             title, badge, hint, rows = build_taskbar_tooltip_card(self._snapshot, self._muted, now, light, self._predictions)
-            self._tooltip.show_card(title, badge, hint, rows, ax, ay, aw, light=light, scale=scale)
+            self._tooltip.show_card(
+                title, badge, hint, rows, ax, ay, aw, light=light, scale=scale, cursor_sx=self._cursor_sx
+            )
 
     def hide_tooltip(self) -> None:
         self._cancel_tooltip()
@@ -392,8 +397,14 @@ class TaskbarStrip:
 
     def _on_hover(self, lx: int | None, ly: int | None) -> None:
         new_h = lx is not None and ly is not None
+        if new_h:
+            self._cursor_sx = self._last_geom[0] + int(lx)
+        else:
+            self._cursor_sx = None
         new_part = ("agy_switch" if (new_h and self._in_agy_chip(lx, ly)) else ("body" if new_h else None))
         if new_h == self._hovered and new_part == self._hover_part:
+            if new_h and self._tooltip_shown and new_part == "body" and self._cursor_sx is not None:
+                self._tooltip.follow_cursor(self._cursor_sx)
             return
         part_changed = new_part != self._hover_part
         self._hovered = new_h
@@ -402,10 +413,10 @@ class TaskbarStrip:
         if new_h and part_changed:
             if self._glass._accent:
                 material.warmup()
-            self._cancel_tooltip()
+            self._cancel_tooltip(fade_out=False)
             self._hover_since = time.monotonic()
         elif not new_h:
-            self._cancel_tooltip()
+            self._cancel_tooltip(fade_out=True)
         self.refresh_view(
             self._snapshot,
             self._muted,

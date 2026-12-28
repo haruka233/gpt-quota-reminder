@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.10")
+        self.assertEqual(__version__, "2.6.11")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1727,6 +1727,40 @@ class TestGlass260(unittest.TestCase):
         self.assertGreater(bev.getpixel((80, 12))[3], 0)
         with patch.object(material, "sample", side_effect=OSError("no dc")):
             self.assertIsNone(material.sample_backdrop(0, 0, (160, 100), 12, 16))
+
+    def test_tooltip_cursor_follow_and_animation_easing(self):
+        from glass_ui import GlassTooltip, draw_shadow_rounded_rect
+        import material
+
+        tip = GlassTooltip(class_name="GPTQuotaTestTipFollow")
+        try:
+            tip._tip_w = 300
+            tip._clamp_bounds = (10, 1000)
+            self.assertEqual(tip._compute_target_x(500, 424, 300, 8, False, 600), 450)
+            self.assertEqual(tip._compute_target_x(500, 424, 300, 8, False, 50), 10)
+            self.assertEqual(tip._compute_target_x(500, 424, 300, 8, False, 1500), 1000)
+            self.assertEqual(tip._compute_target_x(500, 424, 300, 8, True, 600), 562)
+
+            # Ease-follow converges smoothly without overshooting
+            g = tip._glass
+            g._visible = True
+            g._x = 100
+            g._follow_cur_x = 100.0
+            with patch.object(g, "_system_anim_enabled", return_value=True):
+                g.set_follow_target_x(400)
+                self.assertTrue(g.animating)
+                for step in range(40):
+                    g.animate(step * 0.016)
+                self.assertEqual(g._x, 400)
+                self.assertFalse(g.animating)
+
+            # Readability floor in liquid mode keeps dense tooltip text crisp
+            with patch.object(material, "mode", "liquid"), patch.object(material, "enabled", return_value=True):
+                im = draw_shadow_rounded_rect(120, 60, 8, 10, (250, 252, 255, 234), (255, 255, 255, 240),
+                                              shadow_alpha=46, shadow_blur=5, scale=2, min_glass_alpha=186)
+                self.assertGreaterEqual(im.getpixel((120, 60))[3], 186)
+        finally:
+            tip.destroy()
 
     def test_acceptance_requires_real_reboot(self):
         import acceptance as a

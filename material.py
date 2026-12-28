@@ -168,6 +168,9 @@ def opening_rim(x, y, size, pad, radius):
         log.warning("Glass GPU unavailable: %s",type(exc).__name__)
         return None
 
+def has_active_animation():
+    return any(window.animating and window._visible for window in list(windows))
+
 def tick():
     global _device
     now = time.monotonic()

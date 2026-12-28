@@ -284,13 +284,16 @@ def draw_shadow_rounded_rect(
     shadow_alpha: int = 58,
     shadow_blur: int = 8,
     scale: int = 2,
+    min_glass_alpha: int | None = None,
 ) -> Image.Image:
     """Return a cached 2x-supersampled frosted glass card canvas with soft rounded ambient shadow."""
     cur_mode = material.mode if material.enabled() else "classic"
     if cur_mode == "liquid":
-        fill = (*fill[:3], max(96, fill[3] - 74))
+        floor = 96 if min_glass_alpha is None else int(min_glass_alpha)
+        fill = (*fill[:3], max(floor, fill[3] - 74))
     elif cur_mode == "frost":
-        fill = (*fill[:3], max(124, fill[3] - 46))
+        floor = 124 if min_glass_alpha is None else int(min_glass_alpha)
+        fill = (*fill[:3], max(floor, fill[3] - 46))
     key = (width, height, pad, radius, fill, border, shadow_alpha, shadow_blur, scale, cur_mode)
     cached = _shadow_base_cache.get(key)
     if cached is not None:
@@ -634,13 +637,26 @@ class LayeredGlassWindow:
         self.hwnd: int = 0
         self._create_window()
         self._material_key = self._base = self._rim = self._backdrop = self._spot = None
+        self._composed = None
         self._slide = None
         self._last_spot = None
         self._accent = self.animating = False
+        self._open_anim = False
+        self._open_dur = 0.22
+        self._open_lift = 10
+        self._hiding = False
+        self._hide_start = 0.0
+        self._hide_dur = 0.11
+        self._hide_from_alpha = 255
+        self._cur_alpha = 255
+        self._follow_target_x: int | None = None
+        self._follow_cur_x: float | None = None
+        self._follow_active = False
         self._show_rim = True
         self._pad, self._radius = 0, 10
         self._strip = class_name == "GPTQuotaTaskbarGlassWnd"
         self._is_card = class_name == "GPTQuotaGlassCardWnd"
+        self._is_tooltip = (not self._strip) and (not self._is_card)
         material.windows.add(self)
 
     def _create_window(self) -> None:
@@ -692,7 +708,11 @@ class LayeredGlassWindow:
         self._x, self._y = x, y
         self._paint()
 
-    def _paint(self, fade=0.0, lift=0):
+    def _system_anim_enabled(self) -> bool:
+        flag = ctypes.c_int()
+        return bool(_user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(flag), 0) and flag.value)
+
+    def _compose_frame(self, fade: float = 0.0) -> Image.Image:
         frame = self._base
         if self._accent and material.mode in ("frost", "liquid"):
             if self._backdrop is not None and self._backdrop.size == self._base.size:
@@ -722,30 +742,109 @@ class LayeredGlassWindow:
                     material.gleam(frame, self._pad, self._radius, self._spot)
             elif self._show_rim:
                 frame.alpha_composite(material.frosted_rim(frame.size, self._pad, self._radius))
+        self._composed = frame
+        return frame
+
+    def _paint(self, fade=0.0, lift=0, alpha_byte=255):
+        frame = self._compose_frame(fade=fade)
         target_y = self._y
-        self._upload(frame, self._x, target_y + lift)
+        self._cur_alpha = int(max(0, min(255, alpha_byte)))
+        self._upload(frame, self._x, target_y + lift, alpha_byte=self._cur_alpha)
         self._y = target_y
 
+    def _update_anim_flag(self) -> None:
+        self.animating = bool(self._open_anim or self._hiding or self._slide is not None or self._follow_active)
+
+    def set_follow_target_x(self, target_x: int, immediate: bool = False) -> None:
+        tx = int(target_x)
+        if immediate or not self._visible or not self._system_anim_enabled():
+            self._follow_target_x = tx
+            self._follow_cur_x = float(tx)
+            self._follow_active = False
+            self._x = tx
+            if self.hwnd and self._visible:
+                _user32.SetWindowPos(self.hwnd, 0, tx, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)
+            self._update_anim_flag()
+            return
+        if self._follow_cur_x is None:
+            self._follow_cur_x = float(self._x)
+        self._follow_target_x = tx
+        self._follow_active = abs(tx - self._follow_cur_x) >= 0.6
+        self._update_anim_flag()
+
     def slide(self, a, b):
-        flag = ctypes.c_int()
-        if (self._visible and self._accent and material.mode == "liquid" and a and b and a != b
-                and _user32.SystemParametersInfoW(0x1042,0,ctypes.byref(flag),0) and flag.value):
-            self._slide = (a,b)
+        if self._visible and self._accent and material.mode == "liquid" and a and b and a != b and self._system_anim_enabled():
+            self._slide = (a, b)
             self._rim = None
+            self._open_anim = False
             self._start = time.monotonic()
-            self.animating = True
+            self._update_anim_flag()
 
     def animate(self, now):
-        t = min(1.0, max(0, (now-self._start)/0.36))
-        if self._slide:
-            self._paint(1-t,0)
-        else:
-            self._paint(1-t*t,round(8*(1-t)**2*(1-4*t)))
-        if t >= 1:
-            self.animating = False
-            self._slide = self._rim = None
+        if self._hiding:
+            t = min(1.0, max(0.0, (now - self._hide_start) / self._hide_dur))
+            ease = 1.0 - (1.0 - t) ** 2
+            alpha = round(self._hide_from_alpha * (1.0 - ease))
+            lift = round(5 * ease)
+            if self._composed is not None:
+                self._cur_alpha = alpha
+                target_y = self._y
+                self._upload(self._composed, self._x, target_y + lift, alpha_byte=alpha)
+                self._y = target_y
+            if t >= 1.0:
+                self._hiding = False
+                self._visible = False
+                self._follow_active = False
+                self._open_anim = False
+                self._slide = self._rim = self._backdrop = self._spot = self._last_spot = None
+                if self.hwnd:
+                    _user32.ShowWindow(self.hwnd, SW_HIDE)
+            self._update_anim_flag()
+            return
 
-    def _upload(self, image: Image.Image, x: int, y: int) -> None:
+        # Smooth horizontal follow easing (pure SetWindowPos once fade-in completes)
+        moved_x = False
+        if self._follow_active and self._follow_target_x is not None and self._follow_cur_x is not None:
+            diff = self._follow_target_x - self._follow_cur_x
+            if abs(diff) < 0.6:
+                self._follow_cur_x = float(self._follow_target_x)
+                self._follow_active = False
+            else:
+                self._follow_cur_x += diff * 0.28
+            nx = int(round(self._follow_cur_x))
+            if nx != self._x:
+                self._x = nx
+                moved_x = True
+
+        if self._slide is not None:
+            t = min(1.0, max(0.0, (now - self._start) / 0.36))
+            self._paint(1.0 - t, 0, 255)
+            if t >= 1.0:
+                self._slide = None
+        elif self._open_anim:
+            t = min(1.0, max(0.0, (now - self._start) / self._open_dur))
+            ease = 1.0 - (1.0 - t) ** 3
+            alpha = round(255 * ease)
+            lift = round(self._open_lift * (1.0 - ease))
+            if self._rim is not None:
+                self._paint(1.0 - t * t, lift, alpha)
+            elif self._composed is not None:
+                self._cur_alpha = alpha
+                target_y = self._y
+                self._upload(self._composed, self._x, target_y + lift, alpha_byte=alpha)
+                self._y = target_y
+            else:
+                self._paint(1.0 - t * t, lift, alpha)
+            if t >= 1.0:
+                self._open_anim = False
+                self._rim = None
+                self._cur_alpha = 255
+        elif moved_x and self.hwnd:
+            _user32.SetWindowPos(self.hwnd, 0, self._x, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)
+
+        self._update_anim_flag()
+
+    def _upload(self, image: Image.Image, x: int, y: int, alpha_byte: int = 255) -> None:
         if not self.hwnd:
             return
         rgba = image if image.mode == "RGBA" else image.convert("RGBA")
@@ -772,7 +871,7 @@ class LayeredGlassWindow:
                 pt_dst = POINT(self._x, self._y)
                 sz = SIZE(w, h)
                 pt_src = POINT(0, 0)
-                blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+                blend = BLENDFUNCTION(AC_SRC_OVER, 0, int(max(0, min(255, alpha_byte))), AC_SRC_ALPHA)
                 _user32.UpdateLayeredWindow(
                     self.hwnd,
                     screen_dc,
@@ -794,35 +893,57 @@ class LayeredGlassWindow:
 
     def move(self, x: int, y: int) -> None:
         if self.animating or self._backdrop is not None:
-            self.animating = False
+            self._open_anim = self._hiding = self._follow_active = False
             self._slide = self._rim = self._backdrop = None
+            self._update_anim_flag()
             self._paint()
         self._x, self._y = int(x), int(y)
+        self._follow_cur_x = float(self._x)
+        self._follow_target_x = self._x
         if self.hwnd:
             _user32.SetWindowPos(self.hwnd, 0, self._x, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)  # SWP_NOZORDER
 
-    def set_visible(self, visible: bool, topmost: bool | None = None) -> None:
+    def set_visible(self, visible: bool, topmost: bool | None = None, fade_out: bool = False) -> None:
         if not visible:
-            self.animating = False
-            self._slide = self._rim = self._backdrop = self._spot = self._last_spot = None
-        elif not self._visible and self._base is not None:
-            if self._accent and material.mode in ("frost", "liquid") and self._is_card:
-                self._backdrop = material.sample_backdrop(
-                    self._x,
-                    self._y,
-                    self._base.size,
-                    self._pad,
-                    self._radius,
-                    blur_radius=13.0 if material.mode == "frost" else 9.0,
-                    add_grain=(material.mode == "frost"),
-                )
-            if self._accent and material.mode == "liquid" and not self._strip:
-                animate = ctypes.c_int()
-                if _user32.SystemParametersInfoW(0x1042,0,ctypes.byref(animate),0) and animate.value:
-                    self._rim = material.opening_rim(self._x,self._y,self._base.size,self._pad,self._radius)
+            self._open_anim = self._follow_active = False
+            self._slide = self._rim = None
+            if fade_out and self._visible and self._composed is not None and self._system_anim_enabled():
+                self._hiding = True
+                self._hide_start = time.monotonic()
+                self._hide_from_alpha = self._cur_alpha if self._cur_alpha > 0 else 255
+                self._update_anim_flag()
+                return
+            self._hiding = False
+            self._backdrop = self._spot = self._last_spot = None
+            self._update_anim_flag()
+        else:
+            was_hiding = self._hiding
+            self._hiding = False
+            if (not self._visible or was_hiding) and self._base is not None:
+                if self._accent and material.mode in ("frost", "liquid") and self._is_card:
+                    self._backdrop = material.sample_backdrop(
+                        self._x,
+                        self._y,
+                        self._base.size,
+                        self._pad,
+                        self._radius,
+                        blur_radius=13.0 if material.mode == "frost" else 9.0,
+                        add_grain=(material.mode == "frost"),
+                    )
+                if not self._strip and self._system_anim_enabled():
+                    if self._accent and material.mode == "liquid" and self._is_card:
+                        self._rim = material.opening_rim(self._x, self._y, self._base.size, self._pad, self._radius)
+                    self._open_dur = 0.18 if self._is_tooltip else 0.22
+                    self._open_lift = 8 if self._is_tooltip else 10
                     self._start = time.monotonic()
-                    self.animating = True
-            self._paint(1)
+                    self._open_anim = True
+                    self._paint(1.0 if self._rim is not None else 0.0, self._open_lift, 16)
+                else:
+                    self._open_anim = False
+                    self._paint(1.0, 0, 255)
+                self._follow_cur_x = float(self._x)
+                self._follow_target_x = self._x
+                self._update_anim_flag()
         self._visible = bool(visible)
         if not self.hwnd:
             return
@@ -987,6 +1108,37 @@ class GlassTooltip:
             no_activate=True,
         )
         self._last_sig: tuple[object, ...] | None = None
+        self._tip_w: int = 0
+        self._clamp_bounds: tuple[int, int] | None = None
+
+    def _compute_target_x(
+        self,
+        anchor_x: int,
+        anchor_w: int,
+        w: int,
+        pad: int,
+        center_on_anchor: bool,
+        cursor_sx: int | None,
+    ) -> int:
+        if cursor_sx is not None and not center_on_anchor:
+            x = int(cursor_sx) - w // 2
+        elif center_on_anchor:
+            x = anchor_x + (anchor_w - w) // 2
+        else:
+            x = anchor_x + anchor_w - w + pad
+        if self._clamp_bounds is not None:
+            min_x, max_x = self._clamp_bounds
+            x = max(min_x, min(max_x, x))
+        return x
+
+    def follow_cursor(self, cursor_sx: int | None) -> None:
+        if cursor_sx is None or not self._glass.visible or self._tip_w <= 0:
+            return
+        tx = int(cursor_sx) - self._tip_w // 2
+        if self._clamp_bounds is not None:
+            min_x, max_x = self._clamp_bounds
+            tx = max(min_x, min(max_x, tx))
+        self._glass.set_follow_target_x(tx, immediate=False)
 
     def _position_and_show(
         self,
@@ -1000,11 +1152,10 @@ class GlassTooltip:
         scale: float,
         anchor_h: int = 38,
         center_on_anchor: bool = False,
+        cursor_sx: int | None = None,
     ) -> None:
-        if center_on_anchor:
-            x = anchor_x + (anchor_w - w) // 2
-        else:
-            x = anchor_x + anchor_w - w + pad
+        self._tip_w = w
+        self._clamp_bounds = None
         y = anchor_y - h + pad - int(round(6 * scale))
         try:
             from monitors import find_monitor_for_rect, list_monitors
@@ -1014,11 +1165,17 @@ class GlassTooltip:
             if mon is not None:
                 if y < mon.top + 4:
                     y = anchor_y + anchor_h - pad + int(round(6 * scale))
-                x = max(mon.left + 4, min(mon.right - w - 4, x))
+                self._clamp_bounds = (mon.left + 4, max(mon.left + 4, mon.right - w - 4))
                 y = max(mon.top + 4, min(mon.bottom - h - 4, y))
         except Exception:
             pass
-        self._glass.render(out, x, y, pad, round((8 if pad == round(6*scale) else 10)*scale))
+        x = self._compute_target_x(anchor_x, anchor_w, w, pad, center_on_anchor, cursor_sx)
+        was_visible = self._glass.visible
+        if was_visible and not self._glass._hiding:
+            self._glass.render(out, self._glass._x, y, pad, round((8 if pad == round(6 * scale) else 10) * scale))
+            self._glass.set_follow_target_x(x, immediate=False)
+        else:
+            self._glass.render(out, x, y, pad, round((8 if pad == round(6 * scale) else 10) * scale))
         self._glass.set_visible(True, topmost=True)
 
     def show_card(
@@ -1032,10 +1189,12 @@ class GlassTooltip:
         anchor_w: int,
         light: bool = True,
         scale: float = 1.0,
+        cursor_sx: int | None = None,
     ) -> None:
         """Render a compact multi-line Fluent frosted tooltip card."""
-        sig = ("card", title, badge, hint, tuple(rows), anchor_x, anchor_y, anchor_w, light, round(scale, 2))
-        if sig == self._last_sig and self._glass.visible:
+        sig = ("card", title, badge, hint, tuple(rows), anchor_x, anchor_y, anchor_w, light, round(scale, 2), material.mode)
+        if sig == self._last_sig and self._glass.visible and not self._glass._hiding:
+            self.follow_cursor(cursor_sx)
             return
         self._last_sig = sig
 
@@ -1095,6 +1254,7 @@ class GlassTooltip:
             shadow_alpha=46 if light else 96,
             shadow_blur=5,
             scale=ss,
+            min_glass_alpha=202 if material.mode == "liquid" else 216,
         )
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
@@ -1138,7 +1298,7 @@ class GlassTooltip:
                 d.text((xd, rcy), detail_s, font=f_lbl, fill=detail_c or muted_fg, anchor="lm")
 
         out = img.resize((w, h), Image.Resampling.LANCZOS)
-        self._position_and_show(out, w, h, pad, anchor_x, anchor_y, anchor_w, scale)
+        self._position_and_show(out, w, h, pad, anchor_x, anchor_y, anchor_w, scale, cursor_sx=cursor_sx)
 
     def show_multi_card(
         self,
@@ -1155,14 +1315,16 @@ class GlassTooltip:
         anchor_w: int,
         light: bool = True,
         scale: float = 1.0,
+        cursor_sx: int | None = None,
     ) -> None:
         """Render a compact multi-section Fluent frosted tooltip card (e.g. GPT + Antigravity)."""
         if not sections:
             self.hide()
             return
         sig_sections = tuple((st, sb, tuple(sr)) for st, sb, sr in sections)
-        sig = ("multi_card", sig_sections, hint, anchor_x, anchor_y, anchor_w, light, round(scale, 2))
-        if sig == self._last_sig and self._glass.visible:
+        sig = ("multi_card", sig_sections, hint, anchor_x, anchor_y, anchor_w, light, round(scale, 2), material.mode)
+        if sig == self._last_sig and self._glass.visible and not self._glass._hiding:
+            self.follow_cursor(cursor_sx)
             return
         self._last_sig = sig
 
@@ -1245,6 +1407,7 @@ class GlassTooltip:
             shadow_alpha=46 if light else 96,
             shadow_blur=5,
             scale=ss,
+            min_glass_alpha=202 if material.mode == "liquid" else 216,
         )
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         od = ImageDraw.Draw(ov)
@@ -1310,7 +1473,7 @@ class GlassTooltip:
         out = img.resize((w, h), Image.Resampling.LANCZOS)
         for brand, lx, ly, lsz in tip_logos:
             draw_brand_logo(out, brand, lx, ly, lsz, light=light, alpha=1.0)
-        self._position_and_show(out, w, h, pad, anchor_x, anchor_y, anchor_w, scale)
+        self._position_and_show(out, w, h, pad, anchor_x, anchor_y, anchor_w, scale, cursor_sx=cursor_sx)
 
     def show(
         self,
@@ -1326,8 +1489,8 @@ class GlassTooltip:
         if not text:
             self.hide()
             return
-        sig = (text, anchor_x, anchor_y, anchor_w, anchor_h, center_on_anchor, light, round(scale, 2))
-        if sig == self._last_sig and self._glass.visible:
+        sig = (text, anchor_x, anchor_y, anchor_w, anchor_h, center_on_anchor, light, round(scale, 2), material.mode)
+        if sig == self._last_sig and self._glass.visible and not self._glass._hiding:
             return
         self._last_sig = sig
 
@@ -1355,6 +1518,7 @@ class GlassTooltip:
             shadow_alpha=44 if light else 92,
             shadow_blur=4,
             scale=ss,
+            min_glass_alpha=202 if material.mode == "liquid" else 216,
         )
         d = ImageDraw.Draw(img)
         d.text(((w * ss) // 2, (h * ss) // 2), text, font=font, fill=fg, anchor="mm")
@@ -1372,10 +1536,10 @@ class GlassTooltip:
             center_on_anchor=center_on_anchor,
         )
 
-    def hide(self) -> None:
+    def hide(self, fade_out: bool = False) -> None:
         self._last_sig = None
         if self._glass.visible:
-            self._glass.set_visible(False)
+            self._glass.set_visible(False, fade_out=fade_out)
 
     def destroy(self) -> None:
         self._glass.destroy()

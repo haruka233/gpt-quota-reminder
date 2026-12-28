@@ -1788,7 +1788,7 @@ class QuotaReminderApp:
             if self._exiting:
                 return
         if not self._exiting:
-            self.root.after(30, self._poll_ui_events)
+            self.root.after(16 if material.has_active_animation() else 30, self._poll_ui_events)
 
     def _tick_countdown(self) -> None:
         if self._exiting:

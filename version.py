@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-__version__ = "2.6.10"
+__version__ = "2.6.11"
 import os
 import re
 
@@ -8,6 +8,7 @@ APP_NAME = "GPT/AGY额度"
 REPO_URL = "https://github.com/haruka233/gpt-quota-reminder"
 RELEASES_URL = f"{REPO_URL}/releases"
 VERSION_NOTES: tuple[tuple[str, str], ...] = (
+    ("v2.6.11", "悬停详情面板支持丝滑跟随鼠标横向移动（含屏幕边界防裁切），新增淡入上浮/淡出小动画与 ~60fps 动效调度，并提升悬停玻璃卡片可读性。"),
     ("v2.6.10", "彻底修复磨砂玻璃与液态玻璃在 Windows 11 上的直角模糊方框、阴影缺失与锯齿边框 Bug，改用 4x 抗锯齿圆角蒙版模糊与平滑高光。"),
     ("v2.6.9", "右键菜单新增“关于与版本”子菜单，可查看版本号、版本说明、近期更新记录、实时自检报告与发布页。"),
     ("v2.6.8", "修正自检报告导出补丁提示：说明官方 CLI 不含套餐字段，缺失补丁会影响 Antigravity plan 徽章。"),

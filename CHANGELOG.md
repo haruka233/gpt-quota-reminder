@@ -1,5 +1,11 @@
 # 版本记录
 
+## [v2.6.11](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.11) · 悬停跟随鼠标与动效
+
+- 任务栏悬停详情面板支持随鼠标横向移动丝滑缓动跟随（纯 `SetWindowPos` 零重绘，带显示器边界防裁切）。
+- 新增柔和的弹出淡入 + 轻盈上浮与移出淡出小动画；详情卡片开启动画由弹跳改为缓出上浮淡入，动效期间自动切换 ~60 FPS 调度，静止后零额外开销。
+- 提升悬停面板在磨砂玻璃与液态玻璃皮肤下的底色可读性，减少底层窗口文字穿透干扰。
+
 ## [v2.6.10](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.10) · 修复玻璃皮肤视觉 Bug
 
 - 移除在 Windows 11 上无视 `SetWindowRgn` 圆角裁剪、导致 `frost`（磨砂玻璃）与 `liquid`（液态玻璃）出现直角模糊黑/灰方框的 `SetWindowCompositionAttribute` 调用。
