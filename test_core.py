@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.8")
+        self.assertEqual(__version__, "2.6.9")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1765,17 +1765,25 @@ class TestMenu262(unittest.TestCase):
     def test_native_menu(self):
         import ctypes
         from tray import menu_items, fill_menu, user32
+        from main import build_about_text, build_changelog_text
+        from version import __version__
         menu = user32.CreatePopupMenu()
         try:
             actions = {}
-            rows = menu_items({"material_label":"经典透明","has_secondary":True})
+            rows = menu_items({"material_label":"经典透明","has_secondary":True,"version":__version__})
             fill_menu(menu,rows,actions)
             self.assertEqual(user32.GetMenuItemCount(ctypes.c_void_p(menu)),len(rows))
             self.assertEqual(len(actions),len(set(actions.values())))
             for cmd in ("toggle_taskbar_bars","material:classic","theme:light","opacity:2",
-                        "refresh","move_secondary","toggle_autostart","exit"):
+                        "refresh","move_secondary","toggle_autostart","show_about",
+                        "show_changelog","open_diagnostics","open_releases","exit"):
                 self.assertIn(cmd,actions.values())
             self.assertFalse(any(x and x[1]=="toggle_taskbar_bars" for x in rows))
+            self.assertTrue(any(x and f"v{__version__}" in x[0] for x in rows))
+            about = build_about_text(None, None, patch_status="正常（含套餐字段）")
+            self.assertIn(f"v{__version__}", about)
+            self.assertIn("正常（含套餐字段）", about)
+            self.assertIn(f"{__version__}", build_changelog_text())
         finally:
             user32.DestroyMenu(menu)
 

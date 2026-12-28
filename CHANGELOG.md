@@ -1,5 +1,10 @@
 # 版本记录
 
+## [v2.6.9](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.9) · 右键菜单版本详情
+
+- 右键菜单新增“关于与版本（v2.6.9）”子菜单，直接显示当前版本号。
+- 支持查看版本详情与使用说明（含运行环境、双平台同步来源与套餐状态、导出补丁状态及项目地址）、近期更新记录，以及一键运行并打开自检报告和 GitHub 发布页。
+
 ## [v2.6.8](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.6.8) · 修正自检提示
 
 - 修正 `--doctor` 自检报告中导出补丁的提示：官方 `agy.exe` CLI 虽可正常同步额度，但不返回套餐字段；缺少导出补丁时会明确提示“如需显示 Antigravity plan 徽章需补回导出补丁”。

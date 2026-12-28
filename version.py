@@ -1,10 +1,19 @@
 from __future__ import annotations
 
-__version__ = "2.6.8"
+__version__ = "2.6.9"
 import os
 import re
 
 APP_NAME = "GPT/AGY额度"
+REPO_URL = "https://github.com/haruka233/gpt-quota-reminder"
+RELEASES_URL = f"{REPO_URL}/releases"
+VERSION_NOTES: tuple[tuple[str, str], ...] = (
+    ("v2.6.9", "右键菜单新增“关于与版本”子菜单，可查看版本号、版本说明、近期更新记录、实时自检报告与发布页。"),
+    ("v2.6.8", "修正自检报告导出补丁提示：说明官方 CLI 不含套餐字段，缺失补丁会影响 Antigravity plan 徽章。"),
+    ("v2.6.7", "修复空闲滚动窗口（0% 已用）导致 state.json 不断膨胀的问题，并自动清理超过 6 小时的遗留空记录。"),
+    ("v2.6.6", "恢复 OpenAI、Gemini、Claude 与 Antigravity 服务图标，支持本机覆盖、离线内置与字母兜底。"),
+    ("v2.6.5", "提供 Windows x64 单文件便携版 EXE，配置与数据跟随程序目录保存。"),
+)
 APP_USER_MODEL_ID = "QuotaReminder.Desktop"
 GUI_MUTEX_NAME = "Local\\GPTQuotaReminder_SingleInstance_v1"
 WATCHER_MUTEX_NAME = "Local\\GPTQuotaReminder_Watcher_v1"

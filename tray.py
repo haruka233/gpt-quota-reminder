@@ -6,6 +6,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from version import __version__
+
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
@@ -237,11 +239,17 @@ def menu_items(state):
     tools = [("打开 Codex","open_codex",False),("打开 Antigravity","open_antigravity",False),
              None,("打开 Notion 交接页","open_notion",False),("记录交接到 Notion","record_handoff",False),
              None,("查看运行日志","open_log",False),("打开程序文件夹","open_dir",False)]
+    ver = str(get("version") or __version__).lstrip("v")
+    about = [("版本详情与使用说明","show_about",False),
+             ("近期更新记录","show_changelog",False),
+             ("运行并打开自检报告","open_diagnostics",False),
+             None,("打开 GitHub 发布页","open_releases",False)]
     return [(("收起" if visible else "显示")+label,"toggle_popup",False),
             ("立即刷新额度","refresh",False),None,
             ("显示方式与位置",placement,False),("外观",appearance,False),("AGY 模型",agy,False),
             ("提醒（已静音）" if get("muted") else "提醒",alerts,False),
             ("启动与退出",startup,False),("工具与交接",tools,False),None,
+            (f"关于与版本（v{ver}）",about,False),
             ("退出额度工具","exit",False)]
 
 

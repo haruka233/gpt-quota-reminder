@@ -94,6 +94,9 @@ from version import (
     GUI_MUTEX_NAME,
     NOTION_HANDOFF_PAGE_ID,
     NOTION_HANDOFF_URL,
+    RELEASES_URL,
+    REPO_URL,
+    VERSION_NOTES,
     WATCHER_MUTEX_NAME,
     __version__,
 )
@@ -259,6 +262,63 @@ def build_tooltip(
     if muted:
         parts.append("[静音]")
     return " | ".join(parts)[:127]
+
+
+def build_about_text(
+    snapshot: QuotaSnapshot | None = None,
+    agy_snapshot: AgySnapshot | None = None,
+    patch_status: str | None = None,
+) -> str:
+    run_mode = "Windows 便携版 EXE" if portable() else "Python 源码运行"
+    gpt_info = "暂无数据"
+    if snapshot and snapshot.available:
+        plan = f" · {snapshot.plan_type.upper()}" if snapshot.plan_type else ""
+        gpt_info = f"{snapshot.source_file or '本地会话'}{plan}"
+    agy_info = "暂无数据"
+    if agy_snapshot and agy_snapshot.available:
+        src = "官方 agy.exe CLI" if agy_snapshot.source == AGY_CLI_SOURCE_KEY else "Antigrative Dashboard 快照"
+        plan = f" · {agy_snapshot.plan_type.upper()}" if agy_snapshot.plan_type else " · 套餐未获取"
+        agy_info = f"{src}{plan}"
+    lines = [
+        f"{APP_NAME}  v{__version__}",
+        f"运行环境：{run_mode} | Python {sys.version.split()[0]}",
+        "",
+        "说明：",
+        "在 Windows 11 任务栏同时查看 ChatGPT/Codex 与 Antigravity 的 5 小时和周额度、预计耗尽时间及重置倒计时。",
+        "",
+        "当前状态：",
+        f"- ChatGPT/Codex：{gpt_info}",
+        f"- Antigravity：{agy_info}",
+    ]
+    if patch_status:
+        lines.append(f"- 插件导出补丁：{patch_status}")
+    lines += [
+        "",
+        "本项目为独立工具，与相关厂商无官方隶属关系。内置 Lobe Icons 2.13.0（MIT 许可），仅用于识别对应服务。",
+        "",
+        f"项目主页：{REPO_URL}",
+        f"发布页面：{RELEASES_URL}",
+        "提示：按 Ctrl+C 可复制以上信息。",
+    ]
+    return "\n".join(lines)
+
+
+def build_changelog_text() -> str:
+    lines = [f"{APP_NAME} 近期版本更新记录", ""]
+    for ver, desc in VERSION_NOTES:
+        lines.append(f"• {ver}：{desc}")
+    lines += ["", f"完整发布与下载：{RELEASES_URL}"]
+    return "\n".join(lines)
+
+
+def show_info_dialog_async(title: str, body: str) -> None:
+    def _worker() -> None:
+        try:
+            ctypes.windll.user32.MessageBoxW(None, body, title, 0x00000040 | 0x00040000)
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, name="about-dialog", daemon=True).start()
 
 
 def actions_for_alert_kind(kind: str, source: str = "codex") -> list[tuple[str, str]]:
@@ -811,6 +871,7 @@ class QuotaReminderApp:
             "follow_gpt": is_follow_gpt_enabled(),
             "exit_with_gpt": bool(fgpt.get("exit_with_gpt", False)),
             "has_secondary": get_secondary_monitor() is not None,
+            "version": __version__,
         }
 
     def enqueue_action(self, action: str) -> None:
@@ -1403,6 +1464,54 @@ class QuotaReminderApp:
                 os.startfile(str(APP_DIR))
             except OSError as exc:
                 self.logger.warning("open_dir failed: %s", exc)
+        elif action == "show_about":
+            patch_status = None
+            try:
+                from restore_agy_export import check_export_patch
+
+                ok_p, _msg_p = check_export_patch()
+                patch_status = "正常（含套餐字段）" if ok_p else "缺少补丁（影响 plan 徽章）"
+            except Exception:
+                patch_status = None
+            show_info_dialog_async(
+                f"关于 {APP_NAME} v{__version__}",
+                build_about_text(self.snapshot, self.agy_snapshot, patch_status=patch_status),
+            )
+        elif action == "show_changelog":
+            show_info_dialog_async(
+                f"{APP_NAME} v{__version__} · 更新记录",
+                build_changelog_text(),
+            )
+        elif action == "open_diagnostics":
+            def _run_diag() -> None:
+                diag_path = DATA_DIR / "diagnostics.txt"
+                try:
+                    DATA_DIR.mkdir(parents=True, exist_ok=True)
+                    cmd = launch_command(APP_DIR, "--doctor") if portable() else [
+                        sys.executable, str((APP_DIR / "main.py").resolve()), "--doctor"
+                    ]
+                    si = subprocess.STARTUPINFO()
+                    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                    si.wShowWindow = 0
+                    if portable():
+                        subprocess.run(cmd, cwd=str(APP_DIR), env=child_env(), timeout=45,
+                                       creationflags=0x08000000, startupinfo=si)
+                    else:
+                        with diag_path.open("w", encoding="utf-8") as out:
+                            subprocess.run(cmd, cwd=str(APP_DIR), env=child_env(), stdout=out,
+                                           stderr=subprocess.STDOUT, timeout=45,
+                                           creationflags=0x08000000, startupinfo=si)
+                    if diag_path.exists():
+                        os.startfile(str(diag_path))
+                except Exception as exc:
+                    self.logger.warning("open_diagnostics failed: %s", exc)
+
+            threading.Thread(target=_run_diag, name="open-diagnostics", daemon=True).start()
+        elif action == "open_releases":
+            try:
+                os.startfile(RELEASES_URL)
+            except OSError as exc:
+                self.logger.warning("open_releases failed: %s", exc)
         elif action.startswith("codex_live_done|"):
             self._codex_live_running = False
             status = action.split("|", 1)[1]
