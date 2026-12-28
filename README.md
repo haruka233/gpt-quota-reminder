@@ -8,7 +8,7 @@
 | :---: | :---: |
 | [![浅色任务栏与双平台详情卡](docs/light.png)](docs/light.png) | [![深色任务栏与双平台详情卡](docs/dark.png)](docs/dark.png) |
 
-v2.7.4 使用模拟额度与示例背景展示浅色液态玻璃和深色磨砂玻璃。点击图片可放大。
+v2.7.5 使用模拟额度与示例背景展示浅色液态玻璃和深色磨砂玻璃。点击图片可放大。
 
 **v2.6.6 图标**　内置 [Lobe Icons 2.13.0](https://www.npmjs.com/package/@lobehub/icons-static-png/v/2.13.0) 的 OpenAI、Gemini、Claude 和 Antigravity 图标（[MIT 许可](brand_assets/LICENSE.txt)）。仅用于识别对应服务，商标归各自权利人所有。本工具为独立项目，未经上述厂商背书。
 

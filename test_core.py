@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.7.4")
+        self.assertEqual(__version__, "2.7.5")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1760,6 +1760,13 @@ class TestGlass260(unittest.TestCase):
         bar._tooltip.hide.assert_not_called()
         bar._on_hover(None, None)
         bar._tooltip.hide.assert_called_once_with(fade_out=True)
+
+    def test_blur_bounds_are_inside_round_corners(self):
+        import material
+        for w,h,pad,r in [(424,38,0,10),(366,230,8,10),(430,425,12,16),(848,76,0,20)]:
+            off, bw, bh = material.blur_bounds((w,h),pad,r)
+            self.assertLessEqual(2 * (r + pad - off)**2, r*r)
+            self.assertEqual((bw+2*off,bh+2*off),(w,h))
 
     def test_live_glass_never_holds_a_background_snapshot(self):
         from glass_ui import LayeredGlassWindow

@@ -28,38 +28,25 @@ def enabled():
 class Attribute(c.Structure):
     _fields_ = [("id",I),("ptr",P),("size",c.c_size_t)]
 
-def native(hwnd, size, pad, radius, on):
-    """Use the desktop compositor for live blur. Always retain per-pixel transparency."""
-    if not hwnd:
-        return False
-    active = bool(on and enabled())
-    def policy(state):
-        values = (I*4)(state, 0, 0, 0)
-        arg = Attribute(19, c.cast(values, P), c.sizeof(values))
-        return bool(user.SetWindowCompositionAttribute(P(hwnd), c.byref(arg)))
+def blur_bounds(size, pad, radius):
+    """Largest symmetric rectangle with all four corners inside the rounded face."""
+    import math
+    w, h = size
+    r = min(radius, max(0, min(w, h) / 2 - pad))
+    inset = pad + math.ceil(r * (1 - math.sqrt(0.5)))
+    return inset, w - 2*inset, h - 2*inset
 
-    # Clip the blur to the rounded body, including on multi-monitor desktops.
-    user.SetWindowRgn(P(hwnd), None, False)
+
+def native(hwnd, size, pad, radius, on):
+    """Only called on the inset surface. Win11 ignores clipping for accent blur."""
+    if not hwnd or not on:
+        return False
+    values = (I*4)(3, 0, 0, 0)
+    arg = Attribute(19, c.cast(values, P), c.sizeof(values))
     try:
-        if not active:
-            policy(0)
-            return False
-        gdi.CreateRoundRectRgn.restype = P
-        w, h = size
-        d = max(2, round(2 * radius))
-        region = gdi.CreateRoundRectRgn(pad, pad, w-pad+1, h-pad+1, d, d)
-        if region:
-            if user.SetWindowRgn(P(hwnd), P(region), False):
-                # Windows owns the region after a successful SetWindowRgn.
-                if policy(3):  # ACCENT_ENABLE_BLURBEHIND
-                    return True
-            else:
-                gdi.DeleteObject(P(region))
-        policy(0)
+        return bool(user.SetWindowCompositionAttribute(P(hwnd), c.byref(arg)))
     except (AttributeError, OSError):
-        pass
-    user.SetWindowRgn(P(hwnd), None, False)
-    return active
+        return False
 
 @lru_cache(maxsize=16)
 def rounded_mask(size, pad, radius):

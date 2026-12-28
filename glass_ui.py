@@ -711,6 +711,8 @@ class LayeredGlassWindow:
         self._wndproc_ref = WNDPROC(self._wnd_proc)
         self.hwnd: int = 0
         self._create_window()
+        self._blur_hwnd = 0
+        self._blur_failed = False
         self._material_key = self._base = self._rim = self._spot = None
         self._composed = None
         self._slide = None
@@ -777,11 +779,13 @@ class LayeredGlassWindow:
             self._slide = self._rim = None
             self.animating = False
             self._material_key = key
-            self._accent = material.native(self.hwnd, image.size, pad, radius,
-                                           material.mode != "classic" and material.enabled())
+            self._accent = bool(self.hwnd and material.mode != "classic" and material.enabled())
+            self._release_blur()
         self._base = image
         self._x, self._y = x, y
         self._paint()
+        if self._visible:
+            self._sync_blur()
 
     def _system_anim_enabled(self) -> bool:
         flag = ctypes.c_int()
@@ -844,6 +848,7 @@ class LayeredGlassWindow:
             self._x = tx
             if self.hwnd and self._visible:
                 _user32.SetWindowPos(self.hwnd, 0, tx, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)
+                self._sync_blur()
             self._update_anim_flag()
             return
         if self._follow_cur_x is None:
@@ -919,17 +924,53 @@ class LayeredGlassWindow:
                 self._open_anim = False
                 self._rim = None
                 self._cur_alpha = 255
+                self._sync_blur()
         elif moved_x and self.hwnd:
             _user32.SetWindowPos(self.hwnd, 0, self._x, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)
+            self._sync_blur()
 
         self._update_anim_flag()
 
-    def _upload(self, image: Image.Image, x: int, y: int, alpha_byte: int = 255) -> None:
+    def _release_blur(self):
+        if getattr(self, "_blur_hwnd", 0):
+            _user32.DestroyWindow(self._blur_hwnd)
+        self._blur_hwnd = 0
+        self._blur_failed = False
+
+    def _sync_blur(self):
+        if not self.hwnd or not self._visible or self._hiding or not self._accent:
+            self._release_blur()
+            return
+        if self._open_anim or self._base is None:
+            return
+        inset, w, h = material.blur_bounds(self._base.size, self._pad, self._radius)
+        if min(w,h) < 4 or self._blur_failed:
+            return
+        x, y = self._x + inset, self._y + inset
+        if not self._blur_hwnd:
+            # Click-through, non-activating tool window directly below the UI.
+            styles = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | 0x20
+            self._blur_hwnd = _user32.CreateWindowExW(
+                styles, "Static", "", WS_POPUP, x,y,w,h,None,None,None,None)
+            if not self._blur_hwnd:
+                self._blur_failed = True
+                return
+            ok = self._upload(Image.new("RGBA",(w,h),(0,0,0,1)), x, y, surface=self._blur_hwnd)
+            if not ok or not material.native(self._blur_hwnd,(w,h),0,0,True):
+                self._release_blur()
+                self._blur_failed = True
+                return
+        if not _user32.SetWindowPos(self._blur_hwnd, self.hwnd, x,y,w,h,
+                                     SWP_NOACTIVATE | SWP_SHOWWINDOW):
+            self._release_blur()
+
+    def _upload(self, image: Image.Image, x: int, y: int, alpha_byte: int = 255, *, surface=None):
         if not self.hwnd:
             return
         rgba = image if image.mode == "RGBA" else image.convert("RGBA")
         w, h = rgba.size
-        self._x, self._y, self._w, self._h = int(x), int(y), int(w), int(h)
+        if surface is None:
+            self._x, self._y, self._w, self._h = int(x), int(y), int(w), int(h)
         raw = rgba_to_premultiplied_bgra(rgba)
 
         screen_dc = _user32.GetDC(None)
@@ -948,12 +989,12 @@ class LayeredGlassWindow:
             if hbmp and bits_ptr.value:
                 ctypes.memmove(bits_ptr.value, raw, len(raw))
                 old_obj = _gdi32.SelectObject(mem_dc, hbmp)
-                pt_dst = POINT(self._x, self._y)
+                pt_dst = POINT(int(x), int(y))
                 sz = SIZE(w, h)
                 pt_src = POINT(0, 0)
                 blend = BLENDFUNCTION(AC_SRC_OVER, 0, int(max(0, min(255, alpha_byte))), AC_SRC_ALPHA)
-                _user32.UpdateLayeredWindow(
-                    self.hwnd,
+                return _user32.UpdateLayeredWindow(
+                    surface or self.hwnd,
                     screen_dc,
                     ctypes.byref(pt_dst),
                     ctypes.byref(sz),
@@ -982,9 +1023,11 @@ class LayeredGlassWindow:
         self._follow_target_x = self._x
         if self.hwnd:
             _user32.SetWindowPos(self.hwnd, 0, self._x, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)  # SWP_NOZORDER
+            self._sync_blur()
 
     def set_visible(self, visible: bool, topmost: bool | None = None, fade_out: bool = False) -> None:
         if not visible:
+            self._release_blur()
             self._open_anim = self._follow_active = False
             self._slide = self._rim = None
             if fade_out and self._visible and self._composed is not None and self._system_anim_enabled():
@@ -1027,6 +1070,7 @@ class LayeredGlassWindow:
             z = HWND_TOPMOST if self._topmost else HWND_NOTOPMOST
             _user32.SetWindowPos(self.hwnd, z, self._x, self._y, self._w, self._h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
             _user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+            self._sync_blur()
         else:
             _user32.ShowWindow(self.hwnd, SW_HIDE)
 
@@ -1035,10 +1079,12 @@ class LayeredGlassWindow:
         if self.hwnd and self._visible:
             z = HWND_TOPMOST if self._topmost else HWND_NOTOPMOST
             _user32.SetWindowPos(self.hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            self._sync_blur()
 
     def keep_on_top(self) -> None:
         if self.hwnd and self._visible and self._topmost:
             _user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            self._sync_blur()
 
     @property
     def visible(self) -> bool:
@@ -1049,6 +1095,7 @@ class LayeredGlassWindow:
         return self._x, self._y, self._w, self._h
 
     def destroy(self) -> None:
+        self._release_blur()
         if self.hwnd:
             try:
                 _user32.DestroyWindow(self.hwnd)
@@ -1399,13 +1446,14 @@ class GlassTooltip:
         light: bool = True,
         scale: float = 1.0,
         cursor_sx: int | None = None,
+        model_hint: str = "",
     ) -> None:
         """Render a compact multi-section Fluent frosted tooltip card (e.g. GPT + Antigravity)."""
         if not sections:
             self.hide()
             return
         sig_sections = tuple((st, sb, tuple(sr)) for st, sb, sr in sections)
-        sig = ("multi_card", sig_sections, hint, anchor_x, anchor_y, anchor_w, light, round(scale, 2), material.mode)
+        sig = ("multi_card", sig_sections, hint, model_hint, anchor_x, anchor_y, anchor_w, light, round(scale, 2), material.mode)
         if sig == self._last_sig and self._glass.visible and not self._glass._hiding:
             self.follow_cursor(cursor_sx)
             return
@@ -1435,7 +1483,8 @@ class GlassTooltip:
             if s_badge:
                 bb = td.textbbox((0, 0), s_badge, font=f_badge)
                 bw = (bb[2] - bb[0]) + int(round(10 * scale * ss)) + int(round(6 * scale * ss))
-            hw = tw + bw + (int(round(22 * scale * ss)) + td.textbbox((0, 0), hint, font=f_hint)[2] if (idx == 0 and hint) else 0)
+            header_hint = hint if idx == 0 else model_hint if idx == 1 else ""
+            hw = tw + bw + (int(round(22 * scale * ss)) + td.textbbox((0, 0), header_hint, font=f_hint)[2] if header_hint else 0)
             if hw > max_head_w:
                 max_head_w = hw
             for _dot_c, lbl, _pct_s, _detail_s, _dc in s_rows:
@@ -1572,8 +1621,9 @@ class GlassTooltip:
                 bb = d.textbbox((0, 0), s_badge, font=f_badge)
                 bw = (bb[2] - bb[0]) + int(round(10 * scale * ss))
                 _mt((bx1 + bw // 2, hcy), s_badge, f_badge, badge_fg, "mm")
-            if idx == 0 and hint:
-                _mt((right, hcy), hint, f_hint, muted_fg, "rm")
+            header_hint = hint if idx == 0 else model_hint if idx == 1 else ""
+            if header_hint:
+                _mt((right, hcy), header_hint, f_hint, muted_fg, "rm")
             for r_idx, (dot_c, lbl, pct_s, detail_s, detail_c) in enumerate(s_rows):
                 rcy = (base_cy + head_h + div_gap + r_idx * row_h + row_h // 2) * ss
                 dcx = left + dr

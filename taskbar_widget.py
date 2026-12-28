@@ -356,13 +356,14 @@ class TaskbarStrip:
                 self._predictions,
                 self._agy_predictions,
             )
+            model_hint = ""
             if self._hover_part == "agy_switch" and self._agy_snapshot and self._agy_snapshot.available:
                 ag, _ = select_agy_group(self._agy_snapshot, self._agy_active_group)
                 if ag:
                     label = compact_group_label(ag.name, ag.id)
-                    hint = ("轮播 · " if self._agy_auto_cycle else "") + f"{label} · 点击切换模型"
+                    model_hint = ("轮播 · " if self._agy_auto_cycle else "") + f"{label} · 点击切换模型"
             self._tooltip.show_multi_card(
-                sections, hint, ax, ay, aw, light=light, scale=scale, cursor_sx=self._cursor_sx
+                sections, hint, ax, ay, aw, light=light, scale=scale, cursor_sx=self._cursor_sx, model_hint=model_hint
             )
         else:
             title, badge, hint, rows = build_taskbar_tooltip_card(self._snapshot, self._muted, now, light, self._predictions)
