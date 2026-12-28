@@ -260,7 +260,7 @@ def liquid_surface(size: tuple[int, int], pad: int, radius: int, scale: int,
         cx, cy = int(x * 160), int(y * 80)
         ImageDraw.Draw(field).ellipse((cx - 84, cy - 59, cx + 84, cy + 59), fill=255)
         field = field.filter(ImageFilter.GaussianBlur(16)).resize(size, Image.Resampling.BILINEAR)
-        strength = (0.29 if light else 0.17) if strong else 0.065
+        strength = ((0.29 if light else 0.065) if strong else (0.065 if light else 0.03))
         wash = ImageChops.multiply(mask, field.point(lambda a: round(a * strength)))
         edge = ImageChops.multiply(rim, field.point(lambda a: round(a * (0.95 if strong else 0.57))))
         layer = Image.new("RGBA", size, color)
@@ -288,12 +288,21 @@ def draw_shadow_rounded_rect(
 ) -> Image.Image:
     """Return a cached 2x-supersampled frosted glass card canvas with soft rounded ambient shadow."""
     cur_mode = material.mode if material.enabled() else "classic"
+    is_dark = fill[0] < 120
     if cur_mode == "liquid":
-        floor = 96 if min_glass_alpha is None else int(min_glass_alpha)
-        fill = (*fill[:3], max(floor, fill[3] - 74))
+        if is_dark:
+            floor = max(198, int(min_glass_alpha or 0))
+            fill = (*fill[:3], max(floor, fill[3] - 18))
+        else:
+            floor = 96 if min_glass_alpha is None else int(min_glass_alpha)
+            fill = (*fill[:3], max(floor, fill[3] - 74))
     elif cur_mode == "frost":
-        floor = 124 if min_glass_alpha is None else int(min_glass_alpha)
-        fill = (*fill[:3], max(floor, fill[3] - 46))
+        if is_dark:
+            floor = max(206, int(min_glass_alpha or 0))
+            fill = (*fill[:3], max(floor, fill[3] - 12))
+        else:
+            floor = 124 if min_glass_alpha is None else int(min_glass_alpha)
+            fill = (*fill[:3], max(floor, fill[3] - 46))
     key = (width, height, pad, radius, fill, border, shadow_alpha, shadow_blur, scale, cur_mode)
     cached = _shadow_base_cache.get(key)
     if cached is not None:

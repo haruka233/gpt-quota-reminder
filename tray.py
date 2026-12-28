@@ -241,6 +241,7 @@ def menu_items(state):
              None,("查看运行日志","open_log",False),("打开程序文件夹","open_dir",False)]
     ver = str(get("version") or __version__).lstrip("v")
     about = [("版本详情与使用说明","show_about",False),
+             ("检查更新","check_update",False),
              ("近期更新记录","show_changelog",False),
              ("运行并打开自检报告","open_diagnostics",False),
              None,("打开 GitHub 发布页","open_releases",False)]

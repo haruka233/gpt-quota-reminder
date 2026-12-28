@@ -85,7 +85,7 @@ def _fmt_age(seconds: float) -> str:
 def _palette(light: bool, opacity: float) -> dict[str, tuple[int, int, int, int]]:
     op = max(0.35, min(0.96, float(opacity)))
     card_a = int(round(255 * op))
-    tile_a = int(round(255 * (0.58 if light else 0.12)))
+    tile_a = int(round(255 * (0.58 if light else 0.085)))
     if light:
         return {
             "card_fill": (248, 250, 254, card_a),
@@ -111,8 +111,8 @@ def _palette(light: bool, opacity: float) -> dict[str, tuple[int, int, int, int]
         "tile_border": (255, 255, 255, 34),
         "track": (255, 255, 255, 38),
         "text": (248, 250, 252, 255),
-        "muted": (196, 206, 222, 240),
-        "subtle": (148, 163, 184, 215),
+        "muted": (218, 226, 238, 250),
+        "subtle": (186, 198, 216, 240),
         "badge_bg": (96, 165, 250, 48),
         "badge_fg": (147, 197, 253, 255),
         "chip_bg": (255, 255, 255, 20),

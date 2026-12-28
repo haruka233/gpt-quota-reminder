@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.6.11")
+        self.assertEqual(__version__, "2.6.12")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1757,8 +1757,16 @@ class TestGlass260(unittest.TestCase):
             # Readability floor in liquid mode keeps dense tooltip text crisp
             with patch.object(material, "mode", "liquid"), patch.object(material, "enabled", return_value=True):
                 im = draw_shadow_rounded_rect(120, 60, 8, 10, (250, 252, 255, 234), (255, 255, 255, 240),
-                                              shadow_alpha=46, shadow_blur=5, scale=2, min_glass_alpha=186)
-                self.assertGreaterEqual(im.getpixel((120, 60))[3], 186)
+                                              shadow_alpha=46, shadow_blur=5, scale=2, min_glass_alpha=202)
+                self.assertGreaterEqual(im.getpixel((120, 60))[3], 202)
+                # Dark liquid glass must stay smoked-obsidian (>= 198 alpha) even at light opacity
+                dark_im = draw_shadow_rounded_rect(120, 60, 8, 10, (18, 22, 32, 175), (255, 255, 255, 52),
+                                                   shadow_alpha=96, shadow_blur=5, scale=2)
+                self.assertGreaterEqual(dark_im.getpixel((120, 60))[3], 198)
+            with patch.object(material, "mode", "frost"), patch.object(material, "enabled", return_value=True):
+                dark_fr = draw_shadow_rounded_rect(120, 60, 8, 10, (18, 22, 32, 175), (255, 255, 255, 52),
+                                                   shadow_alpha=96, shadow_blur=5, scale=2)
+                self.assertGreaterEqual(dark_fr.getpixel((120, 60))[3], 206)
         finally:
             tip.destroy()
 
@@ -1826,7 +1834,7 @@ class TestMenu262(unittest.TestCase):
             self.assertEqual(len(actions),len(set(actions.values())))
             for cmd in ("toggle_taskbar_bars","material:classic","theme:light","opacity:2",
                         "refresh","move_secondary","toggle_autostart","show_about",
-                        "show_changelog","open_diagnostics","open_releases","exit"):
+                        "check_update","show_changelog","open_diagnostics","open_releases","exit"):
                 self.assertIn(cmd,actions.values())
             self.assertFalse(any(x and x[1]=="toggle_taskbar_bars" for x in rows))
             self.assertTrue(any(x and f"v{__version__}" in x[0] for x in rows))
@@ -1984,6 +1992,59 @@ class TestPortable265(unittest.TestCase):
             self.assertIn("--startup",script)
             self.assertNotIn("main.py",script)
             self.assertNotIn("pythonw.exe",script)
+
+
+class TestUpdater2612(unittest.TestCase):
+    def test_semver_and_newer(self):
+        from updater import parse_semver, is_newer_version
+        self.assertEqual(parse_semver("v2.6.12"), (2, 6, 12))
+        self.assertEqual(parse_semver("2.6.9"), (2, 6, 9))
+        self.assertIsNone(parse_semver("invalid"))
+        self.assertTrue(is_newer_version("v2.6.10", "2.6.9"))
+        self.assertTrue(is_newer_version("v2.7", "2.6.99"))
+        self.assertFalse(is_newer_version("v2.6.12", "2.6.12"))
+        self.assertFalse(is_newer_version("v2.6.5", "2.6.12"))
+
+    def test_check_latest_release_states_and_url_guard(self):
+        import urllib.error
+        from updater import check_latest_release
+        from version import RELEASES_URL
+
+        info, has_upd, err = check_latest_release(
+            "2.6.12",
+            fetcher=lambda _u, _t: {
+                "tag_name": "v2.6.13",
+                "name": "新版本",
+                "html_url": "https://evil.example/fake",
+                "body": "**下载 EXE**\n- 修复问题\n程序未签名",
+                "published_at": "2026-12-29T00:00:00Z",
+            },
+        )
+        self.assertIsNone(err)
+        self.assertTrue(has_upd)
+        self.assertEqual(info.url, RELEASES_URL)
+        self.assertEqual(info.published_at, "2026-12-29")
+        self.assertEqual(info.notes, "- 修复问题")
+
+        info2, has_upd2, err2 = check_latest_release(
+            "2.6.12",
+            fetcher=lambda _u, _t: {"tag_name": "v2.6.12", "html_url": RELEASES_URL},
+        )
+        self.assertIsNone(err2)
+        self.assertFalse(has_upd2)
+        self.assertEqual(info2.tag, "v2.6.12")
+
+        def _http_403(_u, _t):
+            raise urllib.error.HTTPError(_u, 403, "Forbidden", {}, None)
+        info3, has_upd3, err3 = check_latest_release("2.6.12", fetcher=_http_403)
+        self.assertIsNone(info3)
+        self.assertFalse(has_upd3)
+        self.assertIn("403", err3)
+
+        def _timeout(_u, _t):
+            raise TimeoutError("timed out")
+        _, _, err4 = check_latest_release("2.6.12", fetcher=_timeout)
+        self.assertIn("超时", err4)
 
 
 if __name__ == "__main__":

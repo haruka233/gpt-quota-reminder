@@ -711,9 +711,9 @@ class TaskbarStrip:
                 border = (255, 255, 255, 228 if self._hovered else 135)
                 outer_ring = (15, 23, 42, 22) if self._hovered else None
             else:
-                fill = (255, 255, 255, 56 if self._hovered else 24)
-                border = (255, 255, 255, 96 if self._hovered else 42)
-                outer_ring = (255, 255, 255, 18) if self._hovered else None
+                fill = (18, 24, 36, 192 if self._hovered else 172)
+                border = (255, 255, 255, 118 if self._hovered else 68)
+                outer_ring = (255, 255, 255, 22) if self._hovered else None
             rad_px = max(6 * ss, int(round(10 * scale * ss)))
             if outer_ring is not None:
                 d.rounded_rectangle(

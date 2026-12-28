@@ -86,6 +86,7 @@ from process_watch import DEFAULT_TARGET_PROCESSES, find_matching_processes, is_
 from reminder_engine import ReminderEngine, WindowPrediction
 from taskbar_widget import TaskbarStrip
 from tray import SystemTrayIcon
+from updater import check_latest_release
 from version import (
     ANTIGRAVITY_LAUNCH_URI,
     APP_NAME,
@@ -141,6 +142,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "auto_cycle_seconds": 10,
         "auto_heal_export": False,
     },
+    "update": {
+        "auto_check": True,
+        "check_interval_hours": 24,
+    },
     "widget": {
         "mode": "taskbar",
         "taskbar_style": "transparent",
@@ -178,7 +183,7 @@ def load_config() -> dict[str, Any]:
             loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 for k, v in loaded.items():
-                    if k in ("widget", "follow_gpt", "notion", "agy") and isinstance(v, dict):
+                    if k in ("widget", "follow_gpt", "notion", "agy", "update") and isinstance(v, dict):
                         cfg[k].update(v)
                     else:
                         cfg[k] = v
@@ -319,6 +324,19 @@ def show_info_dialog_async(title: str, body: str) -> None:
             pass
 
     threading.Thread(target=_worker, name="about-dialog", daemon=True).start()
+
+
+def show_yesno_dialog_async(title: str, body: str, on_yes: Any) -> None:
+    def _worker() -> None:
+        try:
+            # IDYES == 6; MB_YESNO (0x4) | MB_ICONINFORMATION (0x40) | MB_TOPMOST (0x40000)
+            res = ctypes.windll.user32.MessageBoxW(None, body, title, 0x00000004 | 0x00000040 | 0x00040000)
+            if res == 6:
+                on_yes()
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, name="update-dialog", daemon=True).start()
 
 
 def actions_for_alert_kind(kind: str, source: str = "codex") -> list[tuple[str, str]]:
@@ -732,6 +750,7 @@ class QuotaReminderApp:
         self._prev_mouse_down = False
         self._tick_count = 0
         self._own_pid = os.getpid()
+        self._update_checking = False
         self._exiting = False
 
         enable_dpi_awareness()
@@ -1512,6 +1531,10 @@ class QuotaReminderApp:
                 os.startfile(RELEASES_URL)
             except OSError as exc:
                 self.logger.warning("open_releases failed: %s", exc)
+        elif action == "check_update":
+            self._start_update_check(manual=True)
+        elif action.startswith("update_check_done|"):
+            self._handle_update_check_result(action.split("|", 1)[1])
         elif action.startswith("codex_live_done|"):
             self._codex_live_running = False
             status = action.split("|", 1)[1]
@@ -1871,6 +1894,129 @@ class QuotaReminderApp:
         self._check_exit_with_gpt()
         self.root.after(1000, self._tick_countdown)
 
+    def _start_update_check(self, manual: bool = False) -> None:
+        if self._update_checking:
+            if manual:
+                show_info_dialog_async(f"{APP_NAME} · 检查更新", "正在检查更新，请稍候。")
+            return
+        self._update_checking = True
+
+        def _worker() -> None:
+            try:
+                info, has_update, err = check_latest_release(__version__, timeout=8.0)
+                self.enqueue_action(
+                    "update_check_done|" + json.dumps(
+                        {
+                            "manual": manual,
+                            "has_update": has_update,
+                            "err": err,
+                            "info": (
+                                {
+                                    "tag": info.tag,
+                                    "version": info.version,
+                                    "name": info.name,
+                                    "url": info.url,
+                                    "notes": info.notes,
+                                    "published_at": info.published_at,
+                                }
+                                if info is not None
+                                else None
+                            ),
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+            finally:
+                self._update_checking = False
+
+        threading.Thread(target=_worker, name="update-check", daemon=True).start()
+
+    def _handle_update_check_result(self, payload_json: str) -> None:
+        try:
+            data = json.loads(payload_json)
+        except json.JSONDecodeError:
+            return
+        manual = bool(data.get("manual"))
+        has_update = bool(data.get("has_update"))
+        err = data.get("err")
+        info = data.get("info") if isinstance(data.get("info"), dict) else None
+        now_ts = dt.datetime.now().timestamp()
+
+        ustate = self.engine.state.setdefault("update", {})
+        if not err:
+            ustate["last_check"] = now_ts
+            try:
+                self.engine._save_state()
+            except OSError:
+                pass
+
+        if err:
+            self.logger.info("Update check skipped/failed (manual=%s): %s", manual, err)
+            if manual:
+                show_yesno_dialog_async(
+                    f"{APP_NAME} · 检查更新",
+                    f"{err}\n\n是否直接打开 GitHub 发布页查看？",
+                    lambda: os.startfile(RELEASES_URL),
+                )
+            return
+
+        if not info:
+            return
+        tag = str(info.get("tag") or "")
+        url = str(info.get("url") or RELEASES_URL)
+        pub = str(info.get("published_at") or "")
+        notes = str(info.get("notes") or "")
+
+        if has_update:
+            self.logger.info("New version available: %s (current=v%s)", tag, __version__)
+            already_notified = str(ustate.get("notified_tag") or "") == tag
+            if not manual and already_notified:
+                return
+            ustate["notified_tag"] = tag
+            try:
+                self.engine._save_state()
+            except OSError:
+                pass
+            if manual:
+                body = (
+                    f"发现新版本：{tag}（当前 v{__version__}）\n"
+                    f"发布日期：{pub or '未知'}\n\n"
+                    f"更新摘要：\n{notes}\n\n"
+                    f"是否现在打开 GitHub 发布页下载？（本工具仅提示，不自动覆盖文件）"
+                )
+                show_yesno_dialog_async(
+                    f"{APP_NAME} · 发现新版本 {tag}",
+                    body,
+                    lambda target=url: os.startfile(target),
+                )
+            else:
+                self._notify(
+                    f"{APP_NAME} · 发现新版本 {tag}",
+                    f"当前 v{__version__}，可点击下方打开发布页下载更新。",
+                    level="info",
+                    sound=False,
+                    actions=[("打开发布页", url)],
+                )
+        elif manual:
+            body = (
+                f"当前已是最新版本：v{__version__}\n"
+                f"远端最新标签：{tag}" + (f"（发布于 {pub}）" if pub else "")
+            )
+            show_info_dialog_async(f"{APP_NAME} · 检查更新", body)
+
+    def _schedule_update_check(self) -> None:
+        if self._exiting:
+            return
+        ucfg = self.cfg.get("update", {})
+        if bool(ucfg.get("auto_check", True)):
+            interval_s = max(3600.0, float(ucfg.get("check_interval_hours", 24)) * 3600.0)
+            ustate = self.engine.state.get("update", {})
+            last_check = float(ustate.get("last_check") or 0.0) if isinstance(ustate, dict) else 0.0
+            now_ts = dt.datetime.now().timestamp()
+            if (now_ts - last_check) >= interval_s:
+                self._start_update_check(manual=False)
+        self.root.after(3600 * 1000, self._schedule_update_check)
+
     def _schedule_poll(self) -> None:
         if self._exiting:
             return
@@ -1912,6 +2058,7 @@ class QuotaReminderApp:
         self.root.after(30, self._poll_ui_events)
         self.root.after(200, self._schedule_poll)
         self.root.after(1200, self._tick_countdown)
+        self.root.after(20000, self._schedule_update_check)
         if self.args.auto_exit_seconds and self.args.auto_exit_seconds > 0:
             self.root.after(int(self.args.auto_exit_seconds * 1000), self.shutdown)
         try:
