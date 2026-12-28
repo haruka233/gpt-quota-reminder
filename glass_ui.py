@@ -1023,11 +1023,16 @@ class LayeredGlassWindow:
                         add_grain=(not is_liq),
                         liquid_lens=is_liq,
                     )
-                if self._accent and material.mode == "liquid" and (self._is_card or self._is_tooltip):
+                allow_lens = self._is_card or (self._is_tooltip and (self._base.size[1] - 2 * self._pad) >= 72)
+                if self._accent and material.mode == "liquid" and allow_lens:
                     self._persistent_rim = material.opening_rim(self._x, self._y, self._base.size, self._pad, self._radius)
+                else:
+                    self._persistent_rim = None
                 if not self._strip and self._system_anim_enabled():
-                    if self._accent and material.mode == "liquid" and (self._is_card or self._is_tooltip):
+                    if self._accent and material.mode == "liquid" and allow_lens:
                         self._rim = self._persistent_rim
+                    else:
+                        self._rim = None
                     self._open_dur = 0.18 if self._is_tooltip else 0.22
                     self._open_lift = 8 if self._is_tooltip else 10
                     self._start = time.monotonic()
@@ -1623,13 +1628,13 @@ class GlassTooltip:
         bb = td.textbbox((0, 0), text, font=font)
         tw = bb[2] - bb[0]
         th = bb[3] - bb[1]
-        w = max(68, int(round(tw / ss)) + int(round(18 * scale)) + pad * 2)
-        h = max(24, int(round(th / ss)) + int(round(10 * scale)) + pad * 2)
+        w = max(72, int(round(tw / ss)) + int(round(24 * scale)) + pad * 2)
+        h = max(28, int(round(th / ss)) + int(round(13 * scale)) + pad * 2)
 
         is_liq = (material.mode == "liquid" and material.enabled())
-        fill = (248, 250, 255, 204 if is_liq else 234) if light else (18, 22, 32, 234)
-        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 118 if is_liq else 56)
-        fg = (15, 23, 42, 255) if light else (241, 245, 249, 255)
+        fill = (248, 250, 255, 224 if is_liq else 234) if light else (18, 22, 32, 236)
+        border = (255, 255, 255, 245 if is_liq else 242) if light else (255, 255, 255, 132 if is_liq else 56)
+        fg = (15, 23, 42, 255) if light else (248, 250, 252, 255)
         img = draw_shadow_rounded_rect(
             w,
             h,
@@ -1640,10 +1645,11 @@ class GlassTooltip:
             shadow_alpha=44 if light else 92,
             shadow_blur=4,
             scale=ss,
-            min_glass_alpha=(54 if light else 150) if is_liq else 216,
+            min_glass_alpha=(138 if light else 182) if is_liq else 216,
         )
         d = ImageDraw.Draw(img)
-        d.text(((w * ss) // 2, (h * ss) // 2), text, font=font, fill=fg, anchor="mm")
+        tshadow = (255, 255, 255, 180) if light else (0, 0, 0, 185)
+        draw_text_shadowed(d, ((w * ss) // 2, (h * ss) // 2), text, font, fg, tshadow, anchor="mm", scale=ss)
         out = img.resize((w, h), Image.Resampling.LANCZOS)
         self._position_and_show(
             out,

@@ -296,41 +296,42 @@ def liquid_sheen(size, pad, r, light=True):
     out = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
 
     # Very light convex dome glint (kept airy so refracted background stays crystal-clear!)
+    compact = min(inner_w, inner_h) < 110
     dome = Image.new("L", (sw, sh), 0)
     ImageDraw.Draw(dome).ellipse(
         (sp - int(inner_w * 0.18), sp - int(inner_h * 0.78), sp + int(inner_w * 1.12), sp + int(inner_h * 0.34)),
         fill=255,
     )
     dome = dome.filter(ImageFilter.GaussianBlur(max(2.0, min(inner_w, inner_h) * 0.06)))
-    peak_a = 20 if light else 16
+    peak_a = (12 if light else 10) if compact else (20 if light else 16)
     wash = Image.new("RGBA", (sw, sh), (255, 255, 255, 0))
     wash.putalpha(dome.point(lambda a: round(a * peak_a / 255.0)))
     out.alpha_composite(wash)
 
     # Sharp thin top specular ribbon (wet liquid meniscus catchlight)
     top_band = Image.new("L", (sw, sh), 0)
-    band_h = max(2, int(round(min(inner_h * 0.09, 6 * s))))
+    band_h = max(2, int(round(min(inner_h * (0.07 if compact else 0.09), (3.5 if compact else 6) * s))))
     ImageDraw.Draw(top_band).rounded_rectangle(
         (sp + max(s, sr // 2), sp + s, sw - sp - max(s, sr // 2), sp + s + band_h),
         radius=max(1, band_h // 2),
         fill=255,
     )
     top_band = top_band.filter(ImageFilter.GaussianBlur(max(1.0, band_h * 0.25)))
-    top_a = 72 if light else 54
+    top_a = (38 if light else 28) if compact else (72 if light else 54)
     top_layer = Image.new("RGBA", (sw, sh), (255, 255, 255, 0))
     top_layer.putalpha(top_band.point(lambda a: round(a * top_a / 255.0)))
     out.alpha_composite(top_layer)
 
     # Cool ice-cyan bottom curved lip bounce
     bot_band = Image.new("L", (sw, sh), 0)
-    bot_h = max(2, int(round(min(inner_h * 0.09, 6 * s))))
+    bot_h = max(2, int(round(min(inner_h * (0.07 if compact else 0.09), (3.5 if compact else 6) * s))))
     ImageDraw.Draw(bot_band).rounded_rectangle(
         (sp + max(s, sr // 2), sh - sp - s - bot_h, sw - sp - max(s, sr // 2), sh - sp - s),
         radius=max(1, bot_h // 2),
         fill=255,
     )
     bot_band = bot_band.filter(ImageFilter.GaussianBlur(max(1.0, bot_h * 0.30)))
-    bot_a = 38 if light else 34
+    bot_a = (18 if light else 16) if compact else (38 if light else 34)
     bot_layer = Image.new("RGBA", (sw, sh), (175, 232, 255, 0))
     bot_layer.putalpha(bot_band.point(lambda a: round(a * bot_a / 255.0)))
     out.alpha_composite(bot_layer)

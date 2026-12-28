@@ -17,7 +17,8 @@ void main(uint3 pos : SV_DispatchThreadID) {
     float2 q=abs(p)-(halfSize-pad-radius);
     float2 v=max(q,0);
     float depth=radius-length(v)-min(max(q.x,q.y),0);
-    float band=max(14.0, radius*1.12);
+    float innerMin=max(4.0, min(float(w)-2.0*pad, float(h)-2.0*pad));
+    float band=min(max(14.0, radius*1.12), innerMin*0.28);
     if (depth<0 || depth>=band) {dst[i]=0;return;}
     float2 normal=sign(p)*(length(v)>0.001 ? normalize(v) :
                    (q.x>q.y ? float2(1,0) : float2(0,1)));

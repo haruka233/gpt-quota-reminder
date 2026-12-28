@@ -1,5 +1,11 @@
 # 版本记录
 
+## [v2.7.2](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.7.2) · 修复单行小提示条清晰度
+
+- `lens_gpu.py`：折射弯月带宽度增加高度自适应上限 `min(max(14.0, radius * 1.12), innerMin * 0.28)`，避免小尺寸提示条上下折射带重叠覆盖正文。
+- `glass_ui.py`：内高 `< 72px` 的单行提示条跳过全覆盖 GPU 折射层（保留背景模糊采样、`liquid_sheen` 与双唇 `bevel`）；加足 `GlassTooltip.show()` 内边距与透亮对比底衬（浅色 `138` / 深色 `182`），叠加轻柔防眩光文字阴影。
+- `material.py`：`liquid_sheen()` 在紧凑尺寸（`min(inner_w, inner_h) < 110`）自动减薄高光带并降低顶雾。
+
 ## [v2.7.1](https://github.com/haruka233/gpt-quota-reminder/releases/tag/v2.7.1) · 液态玻璃悬浮框升级
 
 - `glass_ui.py`：解除 `show_card`、`show_multi_card`、`show` 中写死的 `min_glass_alpha=202`（79.2% 实底），液态模式下改为轻透并允许显式 `min_glass_alpha` 覆盖深色默认下限（不影响 `min_glass_alpha=None` 的高对比度保护）。
