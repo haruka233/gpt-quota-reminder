@@ -103,6 +103,10 @@ from version import (
 )
 from widget import FloatingWidget
 
+DETAIL_REFRESH_REUSE_SECONDS = 10.0
+CODEX_THREAD_START_RETRY_SECONDS = 5.0
+
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "codex_home": "",
     "codex_live_sync": True,
@@ -736,6 +740,8 @@ class QuotaReminderApp:
         self._recovery = Recovery()
         self._codex_live_running = False
         self._codex_live_last_mono = -1e9
+        self._codex_live_last_ok_mono = -1e9
+        self._codex_live_retry_at: float | None = None
         self._codex_initial_pending = bool(cfg.get("codex_live_sync", True))
         self._codex_live_interval = 30.0
         self._codex_last_usage = None
@@ -1212,8 +1218,7 @@ class QuotaReminderApp:
                         agy_predictions=self._agy_predictions,
                     )
                     self.widget.set_visible(True)
-                self._maybe_fetch_codex_live(force=True)
-                self._maybe_fetch_agy_cli(force=True)
+                self._refresh_on_details_open()
         elif action == "hide_widget":
             self.taskbar.hide_tooltip()
             self._stop_click_watch()
@@ -1546,6 +1551,7 @@ class QuotaReminderApp:
             if self._sync_result("GPT", bool(status == "ok" and live)):
                 self.logger.info("GPT live sync recovered")
             if status == "ok" and live:
+                self._codex_live_last_ok_mono = time.monotonic()
                 usage = tuple((live[1].get(k) or {}).get("used_percent") for k in ("primary", "secondary"))
                 old = self._codex_last_usage
                 fast = old and any(x is not None and y is not None and x-y >= 2 for x,y in zip(usage, old))
@@ -1611,13 +1617,24 @@ class QuotaReminderApp:
             else:
                 self._maybe_fetch_agy_cli(force=True)
 
+    def _refresh_on_details_open(self) -> None:
+        now = time.monotonic()
+        if now - self._codex_live_last_ok_mono >= DETAIL_REFRESH_REUSE_SECONDS:
+            self._maybe_fetch_codex_live(force=True)
+        if now - self._agy_cli_last_ok_mono >= DETAIL_REFRESH_REUSE_SECONDS:
+            self._maybe_fetch_agy_cli(force=True)
+
     def _maybe_fetch_codex_live(self, force: bool = False) -> None:
         if not bool(self.cfg.get("codex_live_sync", True)) or self._codex_live_running:
             return
         interval = min(self._codex_live_interval, max(15.0, float(self.cfg.get("codex_live_interval_seconds", 60))))
         now_m = time.monotonic()
-        if (not force) and (now_m - self._codex_live_last_mono) < interval:
-            return
+        if not force:
+            next_attempt = self._codex_live_retry_at
+            if next_attempt is None:
+                next_attempt = self._codex_live_last_mono + interval
+            if now_m < next_attempt:
+                return
         self._codex_live_running = True
         self._codex_live_last_mono = now_m
 
@@ -1636,7 +1653,14 @@ class QuotaReminderApp:
                 self._codex_live_last_warn_mono = time.monotonic()
                 self.logger.warning("Codex live sync unavailable, using local records")
 
-        threading.Thread(target=_worker, name="codex-live-sync", daemon=True).start()
+        try:
+            threading.Thread(target=_worker, name="codex-live-sync", daemon=True).start()
+        except (RuntimeError, OSError) as exc:
+            self._codex_live_running = False
+            self._codex_live_retry_at = now_m + CODEX_THREAD_START_RETRY_SECONDS
+            self.logger.warning("Could not start Codex sync thread (%s), will retry", type(exc).__name__)
+        else:
+            self._codex_live_retry_at = None
 
     def _agy_usage_sig(self, snap: AgySnapshot) -> tuple[tuple[str, str, float], ...]:
         items: list[tuple[str, str, float]] = []
@@ -1716,7 +1740,8 @@ class QuotaReminderApp:
             self._agy_cli_failures = 0
             self._agy_cli_last_error = None
             self._agy_cli_last_error_kind = None
-            self._agy_cli_last_ok_mono = now_m
+            if not res.snapshot.stale:
+                self._agy_cli_last_ok_mono = now_m
             self._agy_cli_last_snap = res.snapshot
             sig = self._agy_usage_sig(res.snapshot)
             if self._agy_usage_changed(self._agy_cli_last_usage_sig, sig):

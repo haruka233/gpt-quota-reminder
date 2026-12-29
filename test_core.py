@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.7.8")
+        self.assertEqual(__version__, "2.7.9")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2182,7 +2182,7 @@ class TestConfigGlassAndUpdate277(unittest.TestCase):
 
         app = MagicMock()
         app.engine.state = {}
-        for tag, expected in (("v2.7.7", "高于"), ("v2.7.8", "一致")):
+        for tag, expected in (("v2.7.8", "高于"), ("v2.7.9", "一致")):
             with self.subTest(tag=tag), patch.object(main, "show_info_dialog_async") as dialog:
                 main.QuotaReminderApp._handle_update_check_result(app, json.dumps({
                     "manual": True, "has_update": False, "info": {"tag": tag},
@@ -2202,6 +2202,8 @@ class TestRefreshOnDetailsOpen(unittest.TestCase):
                     app._mode = mode
                     app.widget.visible = visible
                     app.taskbar.anchor_rect = None
+                    app._codex_live_last_ok_mono = app._agy_cli_last_ok_mono = -1e9
+                    app._refresh_on_details_open.side_effect = lambda: QuotaReminderApp._refresh_on_details_open(app)
                     QuotaReminderApp._handle_action(app, "toggle_popup")
                     if visible:
                         app._maybe_fetch_codex_live.assert_not_called()
@@ -2209,6 +2211,55 @@ class TestRefreshOnDetailsOpen(unittest.TestCase):
                     else:
                         app._maybe_fetch_codex_live.assert_called_once_with(force=True)
                         app._maybe_fetch_agy_cli.assert_called_once_with(force=True)
+
+
+    def test_recent_success_is_reused_per_provider_but_manual_refresh_bypasses_it(self):
+        import main
+
+        app = MagicMock()
+        app._codex_live_last_ok_mono = 95.0
+        app._agy_cli_last_ok_mono = 90.0
+        with patch.object(main.time, "monotonic", return_value=100.0):
+            main.QuotaReminderApp._refresh_on_details_open(app)
+            app._maybe_fetch_codex_live.assert_not_called()
+            app._maybe_fetch_agy_cli.assert_called_once_with(force=True)
+            app._agy_cli_last_ok_mono = 100.0
+            app._maybe_fetch_agy_cli.reset_mock()
+            for _ in range(20):
+                main.QuotaReminderApp._refresh_on_details_open(app)
+            app._maybe_fetch_codex_live.assert_not_called()
+            app._maybe_fetch_agy_cli.assert_not_called()
+            main.QuotaReminderApp._handle_action(app, "refresh")
+        app._maybe_fetch_codex_live.assert_called_once_with(force=True)
+        app._maybe_fetch_agy_cli.assert_called_once_with(force=True)
+
+    def test_codex_thread_start_failure_retries_automatically_once_due(self):
+        import main
+
+        app = main.QuotaReminderApp.__new__(main.QuotaReminderApp)
+        app.cfg = {}
+        app.logger = MagicMock()
+        app._codex_live_running = False
+        app._codex_live_retry_at = None
+        app._codex_live_last_mono = -1e9
+        app._codex_live_interval = 30.0
+        thread = MagicMock()
+        thread.start.side_effect = [RuntimeError("cannot start thread"), None]
+        with patch.object(main.threading, "Thread", return_value=thread), patch.object(main.time, "monotonic") as clock:
+            clock.return_value = 100.0
+            app._maybe_fetch_codex_live(force=True)
+            self.assertFalse(app._codex_live_running)
+            self.assertEqual(app._codex_live_retry_at, 105.0)
+            clock.return_value = 104.0
+            app._maybe_fetch_codex_live()
+            self.assertEqual(thread.start.call_count, 1)
+            clock.return_value = 105.0
+            app._maybe_fetch_codex_live()
+            self.assertTrue(app._codex_live_running)
+            self.assertIsNone(app._codex_live_retry_at)
+            app._maybe_fetch_codex_live(force=True)
+            app._maybe_fetch_codex_live()
+        self.assertEqual(thread.start.call_count, 2)
 
 
 class TestWeekly2613(unittest.TestCase):
