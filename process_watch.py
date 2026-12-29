@@ -130,6 +130,7 @@ def run_watcher_loop(
     gui_is_running_cb: Callable[[], bool] | None = None,
     manual_exit_flag: Path | None = None,
     respawn_cooldown_seconds: float = 15.0,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> int:
     interval = max(1.0, float(check_interval_seconds))
     logger.info(
@@ -142,7 +143,7 @@ def run_watcher_loop(
     was_running = False
     first_tick = True
     last_launch_mono = -1e9
-    while True:
+    while stop_requested is None or not stop_requested():
         try:
             matched = find_matching_processes(targets)
             running = bool(matched)
@@ -181,4 +182,12 @@ def run_watcher_loop(
             first_tick = False
         except Exception as exc:
             logger.warning("Watcher check error: %s", exc)
-        time.sleep(interval)
+        if stop_requested is None:
+            time.sleep(interval)
+        else:
+            next_check = time.monotonic() + interval
+            while (remaining := next_check - time.monotonic()) > 0:
+                if stop_requested():
+                    return 0
+                time.sleep(min(1.0, remaining))
+    return 0

@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.7.9")
+        self.assertEqual(__version__, "2.8.0")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2182,7 +2182,7 @@ class TestConfigGlassAndUpdate277(unittest.TestCase):
 
         app = MagicMock()
         app.engine.state = {}
-        for tag, expected in (("v2.7.8", "高于"), ("v2.7.9", "一致")):
+        for tag, expected in (("v2.7.9", "高于"), ("v2.8.0", "一致")):
             with self.subTest(tag=tag), patch.object(main, "show_info_dialog_async") as dialog:
                 main.QuotaReminderApp._handle_update_check_result(app, json.dumps({
                     "manual": True, "has_update": False, "info": {"tag": tag},

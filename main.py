@@ -87,6 +87,7 @@ from reminder_engine import ReminderEngine, WindowPrediction
 from taskbar_widget import TaskbarStrip
 from tray import SystemTrayIcon
 from updater import check_latest_release, is_newer_version
+import portable_update
 from version import (
     ANTIGRAVITY_LAUNCH_URI,
     APP_NAME,
@@ -148,6 +149,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "update": {
         "auto_check": True,
+        "auto_install": False,
         "check_interval_hours": 24,
     },
     "widget": {
@@ -758,6 +760,8 @@ class QuotaReminderApp:
         self._tick_count = 0
         self._own_pid = os.getpid()
         self._update_checking = False
+        self._update_install_requested = False
+        self._update_installing = False
         self._exiting = False
 
         enable_dpi_awareness()
@@ -898,6 +902,8 @@ class QuotaReminderApp:
             "exit_with_gpt": bool(fgpt.get("exit_with_gpt", False)),
             "has_secondary": get_secondary_monitor() is not None,
             "version": __version__,
+            "portable_update": portable(),
+            "auto_install_update": bool(self.cfg.get("update", {}).get("auto_install", False)),
         }
 
     def enqueue_action(self, action: str) -> None:
@@ -1541,6 +1547,17 @@ class QuotaReminderApp:
                 self.logger.warning("open_releases failed: %s", exc)
         elif action == "check_update":
             self._start_update_check(manual=True)
+        elif action == "install_update":
+            self._start_update_check(manual=True, install=True)
+        elif action == "toggle_auto_install_update" and portable():
+            update_cfg = self.cfg.setdefault("update", {})
+            enabled = not bool(update_cfg.get("auto_install", False))
+            update_cfg["auto_install"] = enabled
+            save_config(self.cfg)
+            if enabled:
+                self._start_update_check()
+        elif action.startswith("portable_update_ready|"):
+            self._finish_update_download(action.split("|", 1)[1])
         elif action.startswith("update_check_done|"):
             self._handle_update_check_result(action.split("|", 1)[1])
         elif action.startswith("codex_live_done|"):
@@ -1922,7 +1939,13 @@ class QuotaReminderApp:
         self._check_exit_with_gpt()
         self.root.after(1000, self._tick_countdown)
 
-    def _start_update_check(self, manual: bool = False) -> None:
+    def _start_update_check(self, manual: bool = False, install: bool = False) -> None:
+        if self._update_installing:
+            if manual:
+                show_info_dialog_async(f"{APP_NAME} · 更新", "正在准备安装更新。")
+            return
+        if install:
+            self._update_install_requested = True
         if self._update_checking:
             if manual:
                 show_info_dialog_async(f"{APP_NAME} · 检查更新", "正在检查更新，请稍候。")
@@ -1957,14 +1980,22 @@ class QuotaReminderApp:
             finally:
                 self._update_checking = False
 
-        threading.Thread(target=_worker, name="update-check", daemon=True).start()
+        try:
+            threading.Thread(target=_worker, name="update-check", daemon=True).start()
+        except RuntimeError:
+            self._update_checking = False
+            self._update_install_requested = False
+            if manual:
+                show_info_dialog_async(f"{APP_NAME} · 更新", "无法启动检查更新，请稍后再试。")
 
     def _handle_update_check_result(self, payload_json: str) -> None:
         try:
             data = json.loads(payload_json)
         except json.JSONDecodeError:
             return
-        manual = bool(data.get("manual"))
+        install_requested = self._update_install_requested is True
+        self._update_install_requested = False
+        manual = bool(data.get("manual")) or install_requested
         has_update = bool(data.get("has_update"))
         err = data.get("err")
         info = data.get("info") if isinstance(data.get("info"), dict) else None
@@ -1997,6 +2028,13 @@ class QuotaReminderApp:
 
         if has_update:
             self.logger.info("New version available: %s (current=v%s)", tag, __version__)
+            if portable():
+                result = portable_update.read_json(APP_DIR / portable_update.UPDATE_DIR / "result.json")
+                failed = result.get("tag") == tag and result.get("status") in ("rolled_back", "rollback_failed")
+                auto_install = bool(self.cfg.get("update", {}).get("auto_install", False))
+                if install_requested or (not manual and auto_install and not failed):
+                    self._install_portable_update(tag, manual=install_requested)
+                    return
             already_notified = str(ustate.get("notified_tag") or "") == tag
             if not manual and already_notified:
                 return
@@ -2010,13 +2048,14 @@ class QuotaReminderApp:
                     f"发现新版本：{tag}（当前 v{__version__}）\n"
                     f"发布日期：{pub or '未知'}\n\n"
                     f"更新摘要：\n{notes}\n\n"
-                    f"是否现在打开 GitHub 发布页下载？（本工具仅提示，不自动覆盖文件）"
+                    + ("是否下载、校验并重启完成安装？" if portable() else "是否打开 GitHub 发布页下载？")
                 )
-                show_yesno_dialog_async(
-                    f"{APP_NAME} · 发现新版本 {tag}",
-                    body,
-                    lambda target=url: os.startfile(target),
-                )
+                def accept_update():
+                    if portable():
+                        self.enqueue_action("install_update")
+                    else:
+                        os.startfile(url)
+                show_yesno_dialog_async(f"{APP_NAME} · 发现新版本 {tag}", body, accept_update)
             else:
                 self._notify(
                     f"{APP_NAME} · 发现新版本 {tag}",
@@ -2036,6 +2075,58 @@ class QuotaReminderApp:
                 f"远端最新标签：{tag}" + (f"（发布于 {pub}）" if pub else "")
             )
             show_info_dialog_async(f"{APP_NAME} · 检查更新", body)
+
+    def _install_portable_update(self, tag: str, manual: bool) -> None:
+        if not portable() or self._update_installing or self._exiting:
+            return
+        self._update_installing = True
+        self.logger.info("Downloading portable update %s", tag)
+
+        def download():
+            folder = APP_DIR / portable_update.UPDATE_DIR
+            try:
+                digest = portable_update.stage_release(folder, tag, __version__)
+                result = {"tag": tag, "digest": digest, "manual": manual}
+            except Exception as exc:
+                result = {"tag": tag, "error": str(exc), "manual": manual}
+            self.enqueue_action("portable_update_ready|" + json.dumps(result, ensure_ascii=False))
+
+        try:
+            threading.Thread(target=download, name="portable-update-download", daemon=True).start()
+        except RuntimeError as exc:
+            self._portable_update_failed(tag, str(exc), manual)
+
+    def _portable_update_failed(self, tag: str, message: str, manual: bool) -> None:
+        self._update_installing = False
+        self.logger.warning("Portable update %s failed: %s", tag, message)
+        if manual:
+            show_info_dialog_async(f"{APP_NAME} · 更新失败", message)
+
+    def _finish_update_download(self, payload: str) -> None:
+        result = json.loads(payload)
+        tag, manual = result["tag"], result["manual"]
+        if result.get("error"):
+            self._portable_update_failed(tag, result["error"], manual)
+            return
+        if not manual and not self.cfg.get("update", {}).get("auto_install", False):
+            self._update_installing = False
+            return
+        try:
+            process, token = portable_update.start_helper(Path(sys.executable), tag, result["digest"])
+        except OSError as exc:
+            self._portable_update_failed(tag, str(exc), manual)
+            return
+
+        deadline = time.monotonic() + 25
+        ready_path = APP_DIR / portable_update.UPDATE_DIR / "ready.json"
+        def await_helper():
+            if process.poll() is not None or time.monotonic() >= deadline:
+                self._portable_update_failed(tag, "更新助手未能启动，当前版本继续运行。", manual)
+            elif portable_update.read_json(ready_path).get("token") == token:
+                self.shutdown()
+            else:
+                self.root.after(200, await_helper)
+        await_helper()
 
     def _schedule_update_check(self) -> None:
         if self._exiting:
@@ -2077,6 +2168,20 @@ class QuotaReminderApp:
         except Exception:
             pass
 
+    def _report_update_result(self) -> None:
+        result = portable_update.read_json(APP_DIR / portable_update.UPDATE_DIR / "result.json")
+        status, tag = result.get("status"), result.get("tag")
+        if not status or self.engine.state.get("update", {}).get("reported_result") == [tag, status]:
+            return
+        self.logger.info("Portable update %s result: %s", tag, status)
+        self.engine.state.setdefault("update", {})["reported_result"] = [tag, status]
+        try:
+            self.engine._save_state()
+        except OSError:
+            pass
+        if status == "rolled_back":
+            self._notify(f"{APP_NAME} · 更新已回退", f"{tag} 未通过启动检查，已恢复上一版。", sound=False)
+
     def run(self) -> None:
         self.logger.info(
             "Starting %s v%s (mode=%s, poll=%ss, preferred_monitor=%s)",
@@ -2092,6 +2197,12 @@ class QuotaReminderApp:
         self.root.after(200, self._schedule_poll)
         self.root.after(1200, self._tick_countdown)
         self.root.after(20000, self._schedule_update_check)
+        if portable() and self.args.portable_update_health:
+            token, _tag = self.args.portable_update_health
+            folder = APP_DIR / portable_update.UPDATE_DIR
+            self.root.after(2500, lambda: portable_update.write_json(folder / "health.json", {"token": token}))
+        if portable():
+            self.root.after(4500, self._report_update_result)
         if self.args.auto_exit_seconds and self.args.auto_exit_seconds > 0:
             self.root.after(int(self.args.auto_exit_seconds * 1000), self.shutdown)
         try:
@@ -2118,6 +2229,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-widget", action="store_true", help="启动时隐藏任务栏条与悬浮窗，仅驻留系统托盘")
     parser.add_argument("--compact", action="store_true", help="以精简胶囊模式启动悬浮窗")
     parser.add_argument("--auto-exit-seconds", type=float, default=0.0, help="调试用：运行指定秒数后自动退出")
+    parser.add_argument("--apply-portable-update", help=argparse.SUPPRESS)
+    parser.add_argument("--portable-update-health", nargs=2, help=argparse.SUPPRESS)
     return parser.parse_args()
 
 
@@ -2167,6 +2280,38 @@ def main() -> int:
     if args.version:
         print(f"{APP_NAME} v{__version__}")
         return 0
+
+    update_mutex = GUI_MUTEX_NAME + portable_update.UPDATE_MUTEX_SUFFIX
+    if args.apply_portable_update:
+        if not portable() or APP_DIR.name != portable_update.UPDATE_DIR:
+            return 1
+        restart_watcher = _mutex_exists(WATCHER_MUTEX_NAME)
+        update_lock = acquire_mutex(update_mutex)
+        if update_lock is None:
+            return 1
+        try:
+            target, restart_old = portable_update.apply_staged_update(
+                APP_DIR, args.apply_portable_update, __version__,
+                lambda: _mutex_exists(GUI_MUTEX_NAME) or _mutex_exists(WATCHER_MUTEX_NAME),
+            )
+        except Exception:
+            result = portable_update.read_json(APP_DIR / "result.json")
+            if result.get("status") == "rollback_failed":
+                ctypes.windll.user32.MessageBoxW(None, f"自动回退失败。旧版备份位于：{APP_DIR / 'previous.exe'}", APP_NAME, 0x10)
+            return 1
+        finally:
+            release_mutex(update_lock)
+        if restart_old:
+            portable_update.launch(target)
+        if restart_watcher:
+            portable_update.launch(target, "--watch-gpt")
+        return 0
+    if args.portable_update_health:
+        token, tag = args.portable_update_health
+        request = portable_update.read_json(APP_DIR / portable_update.UPDATE_DIR / "request.json")
+        if (not portable() or not _mutex_exists(update_mutex) or request.get("token") != token
+                or request.get("tag") != tag or tag != f"v{__version__}"):
+            return 1
 
     cfg = load_config()
     try:
@@ -2223,6 +2368,8 @@ def main() -> int:
         return 0 if ok else 1
 
     if args.watch_gpt:
+        if portable() and _mutex_exists(update_mutex):
+            return 0
         mutex = acquire_mutex(WATCHER_MUTEX_NAME)
         if mutex is None:
             logger.info("Watcher already running; exiting.")
@@ -2239,6 +2386,7 @@ def main() -> int:
                 logger=logger,
                 gui_is_running_cb=lambda: _mutex_exists(GUI_MUTEX_NAME),
                 manual_exit_flag=MANUAL_EXIT_FLAG,
+                stop_requested=(lambda: _mutex_exists(update_mutex)) if portable() else None,
             )
         finally:
             release_mutex(mutex)
@@ -2320,6 +2468,8 @@ def main() -> int:
     if args.restart and not portable():
         stop_existing_gui(os.getpid())
 
+    if not args.portable_update_health and _mutex_exists(update_mutex):
+        return 0
     mutex = acquire_mutex(GUI_MUTEX_NAME)
     if mutex is None:
         if not (args.startup or args.no_widget):

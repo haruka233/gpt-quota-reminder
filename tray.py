@@ -242,6 +242,9 @@ def menu_items(state):
     ver = str(get("version") or __version__).lstrip("v")
     about = [("版本详情与使用说明","show_about",False),
              ("检查更新","check_update",False),
+             *([("立即更新","install_update",False),
+                ("自动安装更新","toggle_auto_install_update",get("auto_install_update"))]
+               if get("portable_update") else []),
              ("近期更新记录","show_changelog",False),
              ("运行并打开自检报告","open_diagnostics",False),
              None,("打开 GitHub 发布页","open_releases",False)]
