@@ -1212,6 +1212,8 @@ class QuotaReminderApp:
                         agy_predictions=self._agy_predictions,
                     )
                     self.widget.set_visible(True)
+                self._maybe_fetch_codex_live(force=True)
+                self._maybe_fetch_agy_cli(force=True)
         elif action == "hide_widget":
             self.taskbar.hide_tooltip()
             self._stop_click_watch()

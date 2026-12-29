@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.7.7")
+        self.assertEqual(__version__, "2.7.8")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2182,12 +2182,33 @@ class TestConfigGlassAndUpdate277(unittest.TestCase):
 
         app = MagicMock()
         app.engine.state = {}
-        for tag, expected in (("v2.7.6", "高于"), ("v2.7.7", "一致")):
+        for tag, expected in (("v2.7.7", "高于"), ("v2.7.8", "一致")):
             with self.subTest(tag=tag), patch.object(main, "show_info_dialog_async") as dialog:
                 main.QuotaReminderApp._handle_update_check_result(app, json.dumps({
                     "manual": True, "has_update": False, "info": {"tag": tag},
                 }))
                 self.assertIn(expected, dialog.call_args.args[1])
+
+
+class TestRefreshOnDetailsOpen(unittest.TestCase):
+    def test_only_opening_details_triggers_one_refresh_per_provider(self):
+        from main import QuotaReminderApp
+
+        for mode in ("taskbar", "card", "compact"):
+            for visible in (False, True):
+                with self.subTest(mode=mode, visible=visible):
+                    app = MagicMock()
+                    app.cfg = {}
+                    app._mode = mode
+                    app.widget.visible = visible
+                    app.taskbar.anchor_rect = None
+                    QuotaReminderApp._handle_action(app, "toggle_popup")
+                    if visible:
+                        app._maybe_fetch_codex_live.assert_not_called()
+                        app._maybe_fetch_agy_cli.assert_not_called()
+                    else:
+                        app._maybe_fetch_codex_live.assert_called_once_with(force=True)
+                        app._maybe_fetch_agy_cli.assert_called_once_with(force=True)
 
 
 class TestWeekly2613(unittest.TestCase):
