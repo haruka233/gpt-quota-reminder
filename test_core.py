@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.7.6")
+        self.assertEqual(__version__, "2.7.7")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2124,6 +2124,70 @@ class TestUpdater2612(unittest.TestCase):
             raise TimeoutError("timed out")
         _, _, err4 = check_latest_release("2.6.12", fetcher=_timeout)
         self.assertIn("超时", err4)
+
+
+class TestConfigGlassAndUpdate277(unittest.TestCase):
+    def test_invalid_config_sections_keep_defaults_and_valid_overrides(self):
+        import json
+        from main import CONFIG_PATH, DEFAULT_CONFIG, load_config
+
+        payload = {"widget": None, "agy": [], "update": False, "notion": "bad",
+                   "follow_gpt": {"exit_with_gpt": True}, "muted": True}
+        with patch.object(type(CONFIG_PATH), "exists", return_value=True), patch.object(
+            type(CONFIG_PATH), "read_text", return_value=json.dumps(payload)
+        ):
+            config = load_config()
+        for name in ("widget", "agy", "update", "notion"):
+            self.assertEqual(config[name], DEFAULT_CONFIG[name])
+        self.assertTrue(config["follow_gpt"]["exit_with_gpt"])
+        self.assertTrue(config["muted"])
+
+    def test_transparency_toggle_redraws_unchanged_views(self):
+        import tkinter as tk
+        import material
+        from taskbar_widget import TaskbarStrip
+        from widget import FloatingWidget
+
+        root = tk.Tk()
+        root.withdraw()
+        def noop(*args):
+            pass
+        views = [TaskbarStrip(root, "primary", 285, noop, noop),
+                 FloatingWidget(root, 0, 0, False, False, 0.9, noop, noop)]
+        try:
+            now = 1798516800.0
+            for mode in ("liquid", "frost"):
+                with patch.object(material, "mode", mode), patch.object(
+                    material, "enabled", return_value=True
+                ) as enabled:
+                    for view in views:
+                        enabled.return_value = True
+                        view.refresh_view(None, False, now=now)
+                        self.assertTrue(view._glass._accent)
+                        enabled.return_value = False
+                        self.assertTrue(view.refresh_view(None, False, now=now))
+                        self.assertFalse(view._glass._accent)
+                        self.assertFalse(view.refresh_view(None, False, now=now))
+                        enabled.return_value = True
+                        self.assertTrue(view.refresh_view(None, False, now=now))
+                        self.assertTrue(view._glass._accent)
+        finally:
+            for view in views:
+                view.destroy()
+            root.destroy()
+
+    def test_manual_update_check_distinguishes_local_ahead_from_equal(self):
+        import json
+        import main
+
+        app = MagicMock()
+        app.engine.state = {}
+        for tag, expected in (("v2.7.6", "高于"), ("v2.7.7", "一致")):
+            with self.subTest(tag=tag), patch.object(main, "show_info_dialog_async") as dialog:
+                main.QuotaReminderApp._handle_update_check_result(app, json.dumps({
+                    "manual": True, "has_update": False, "info": {"tag": tag},
+                }))
+                self.assertIn(expected, dialog.call_args.args[1])
 
 
 class TestWeekly2613(unittest.TestCase):

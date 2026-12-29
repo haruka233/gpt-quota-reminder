@@ -25,6 +25,10 @@ def enabled():
     except OSError:
         return True
 
+def effective_mode():
+    return mode if mode != "classic" and enabled() else "classic"
+
+
 @lru_cache(maxsize=16)
 def rounded_mask(size, pad, radius):
     """4x-supersampled anti-aliased rounded rectangle mask matching draw_shadow_rounded_rect."""

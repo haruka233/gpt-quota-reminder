@@ -287,7 +287,7 @@ def draw_shadow_rounded_rect(
     min_glass_alpha: int | None = None,
 ) -> Image.Image:
     """Return a cached 2x-supersampled frosted glass card canvas with soft rounded ambient shadow."""
-    cur_mode = material.mode if material.enabled() else "classic"
+    cur_mode = material.effective_mode()
     is_dark = fill[0] < 120
     if cur_mode == "liquid":
         if is_dark:
@@ -770,14 +770,16 @@ class LayeredGlassWindow:
         self.hwnd = int(hwnd) if hwnd else 0
 
     def render(self, image: Image.Image, x: int, y: int, pad=0, radius=10, show_rim: bool = True) -> None:
-        key = (image.size, pad, radius, material.mode)
+        effective_mode = material.effective_mode()
+        key = (image.size, pad, radius, effective_mode)
         self._show_rim = bool(show_rim)
         if key != self._material_key:
             self._pad, self._radius = pad, radius
             self._slide = self._rim = None
-            self.animating = False
+            self._open_anim = False
+            self._update_anim_flag()
             self._material_key = key
-            self._accent = bool(self.hwnd and material.mode != "classic" and material.enabled())
+            self._accent = bool(self.hwnd and effective_mode != "classic")
         self._base = image
         self._x, self._y = x, y
         self._paint()
@@ -1278,7 +1280,7 @@ class GlassTooltip:
         cursor_sx: int | None = None,
     ) -> None:
         """Render a compact multi-line Fluent frosted tooltip card."""
-        sig = ("card", title, badge, hint, tuple(rows), anchor_x, anchor_y, anchor_w, light, round(scale, 2), material.mode)
+        sig = ("card", title, badge, hint, tuple(rows), anchor_x, anchor_y, anchor_w, light, round(scale, 2), material.effective_mode())
         if sig == self._last_sig and self._glass.visible and not self._glass._hiding:
             self.follow_cursor(cursor_sx)
             return
@@ -1418,7 +1420,7 @@ class GlassTooltip:
             self.hide()
             return
         sig_sections = tuple((st, sb, tuple(sr)) for st, sb, sr in sections)
-        sig = ("multi_card", sig_sections, hint, model_hint, anchor_x, anchor_y, anchor_w, light, round(scale, 2), material.mode)
+        sig = ("multi_card", sig_sections, hint, model_hint, anchor_x, anchor_y, anchor_w, light, round(scale, 2), material.effective_mode())
         if sig == self._last_sig and self._glass.visible and not self._glass._hiding:
             self.follow_cursor(cursor_sx)
             return
@@ -1620,7 +1622,7 @@ class GlassTooltip:
         if not text:
             self.hide()
             return
-        sig = (text, anchor_x, anchor_y, anchor_w, anchor_h, center_on_anchor, light, round(scale, 2), material.mode)
+        sig = (text, anchor_x, anchor_y, anchor_w, anchor_h, center_on_anchor, light, round(scale, 2), material.effective_mode())
         if sig == self._last_sig and self._glass.visible and not self._glass._hiding:
             return
         self._last_sig = sig

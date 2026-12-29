@@ -86,7 +86,7 @@ from process_watch import DEFAULT_TARGET_PROCESSES, find_matching_processes, is_
 from reminder_engine import ReminderEngine, WindowPrediction
 from taskbar_widget import TaskbarStrip
 from tray import SystemTrayIcon
-from updater import check_latest_release
+from updater import check_latest_release, is_newer_version
 from version import (
     ANTIGRAVITY_LAUNCH_URI,
     APP_NAME,
@@ -180,11 +180,12 @@ def load_config() -> dict[str, Any]:
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     if CONFIG_PATH.exists():
         try:
-            loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
             if isinstance(loaded, dict):
                 for k, v in loaded.items():
-                    if k in ("widget", "follow_gpt", "notion", "agy", "update") and isinstance(v, dict):
-                        cfg[k].update(v)
+                    if isinstance(cfg.get(k), dict):
+                        if isinstance(v, dict):
+                            cfg[k].update(v)
                     else:
                         cfg[k] = v
         except (OSError, json.JSONDecodeError):
@@ -1998,8 +1999,13 @@ class QuotaReminderApp:
                     actions=[("打开发布页", url)],
                 )
         elif manual:
+            status = (
+                "本地版本高于 GitHub 上最新的已发布版本"
+                if is_newer_version(__version__, tag)
+                else "本地版本与 GitHub 最新发布版一致"
+            )
             body = (
-                f"当前已是最新版本：v{__version__}\n"
+                f"{status}\n当前版本：v{__version__}\n"
                 f"远端最新标签：{tag}" + (f"（发布于 {pub}）" if pub else "")
             )
             show_info_dialog_async(f"{APP_NAME} · 检查更新", body)

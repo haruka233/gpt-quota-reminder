@@ -952,7 +952,7 @@ class TaskbarStrip:
             tb_h,
             light,
             self._taskbar_style,
-            material.mode,
+            material.effective_mode(),
             self._show_bars,
             self._show_agy,
             self._agy_active_group,
