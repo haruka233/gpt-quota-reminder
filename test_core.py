@@ -131,7 +131,7 @@ class TestCodexReader(unittest.TestCase):
         self.assertEqual(format_duration(1805), "30:05")
         self.assertEqual(format_duration(90061), "1天01小时01分")
         self.assertEqual(format_duration_compact(90061), "1天1h")
-        self.assertEqual(__version__, "2.7.5")
+        self.assertEqual(__version__, "2.7.6")
 
     def test_archived_sessions_scan_cached(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1697,7 +1697,6 @@ class TestGlass260(unittest.TestCase):
         with patch.object(material, "mode", "liquid"):
             material.set_mode("unknown")
             self.assertEqual(material.mode,"classic")
-            self.assertFalse(material.native(0,(80,40),0,10,True))
 
     def test_bevel_and_pointer_preserve_center(self):
         import material
@@ -1761,12 +1760,32 @@ class TestGlass260(unittest.TestCase):
         bar._on_hover(None, None)
         bar._tooltip.hide.assert_called_once_with(fade_out=True)
 
-    def test_blur_bounds_are_inside_round_corners(self):
+    def test_glass_opening_has_no_inset_seam_or_corner_fill(self):
+        from PIL import Image
+        from glass_ui import LayeredGlassWindow
         import material
-        for w,h,pad,r in [(424,38,0,10),(366,230,8,10),(430,425,12,16),(848,76,0,20)]:
-            off, bw, bh = material.blur_bounds((w,h),pad,r)
-            self.assertLessEqual(2 * (r + pad - off)**2, r*r)
-            self.assertEqual((bw+2*off,bh+2*off),(w,h))
+
+        for mode in ("liquid", "frost"):
+            with self.subTest(mode=mode), patch.object(material, "mode", mode):
+                win = LayeredGlassWindow("QuotaGlassOpeningRegression" + mode, "Glass test")
+                try:
+                    win._accent = True
+                    win._base = Image.new("RGBA", (240, 100))
+                    win._pad, win._radius = 8, 24
+                    win._show_rim = False
+                    with patch.object(material, "sample", return_value=Image.new("RGB", (240, 100), "white")):
+                        win._rim = material.sample_backdrop(0, 0, (240, 100), 8, 24)
+                    alpha = win._compose_frame(fade=1.0).getchannel("A")
+                    self.assertEqual(alpha.getpixel((8, 8)), 0)
+                    self.assertEqual(alpha.getpixel((0, 0)), 0)
+                    self.assertEqual([alpha.getpixel((120, y)) for y in range(13, 20)], [255] * 7)
+                    self.assertIsNone(win._compose_frame(fade=0.0).getbbox())
+                finally:
+                    win.destroy()
+
+    def test_tiny_liquid_highlight(self):
+        import material
+        self.assertIsNone(material.liquid_sheen((18, 18), 8, 12).getbbox())
 
     def test_live_glass_never_holds_a_background_snapshot(self):
         from glass_ui import LayeredGlassWindow
@@ -2108,6 +2127,20 @@ class TestUpdater2612(unittest.TestCase):
 
 
 class TestWeekly2613(unittest.TestCase):
+    def test_current_short_budget_without_short_prediction(self):
+        import datetime as dt
+        from reminder_engine import limit_weekly
+
+        hour = 3600
+        now = dt.datetime(2026, 12, 29, 12).timestamp()
+        snap = _make_snapshot(90, now + 3.2 * hour, 80, now + 2 * hour, now)
+        predictions = {"secondary": WindowPrediction("secondary", 20, hour, True, 0, 3, now)}
+        limit_weekly(predictions, snap.windows, now, short_samples=[[now, 90]])
+        weekly = predictions["secondary"]
+        self.assertFalse(weekly.will_exhaust_before_reset)
+        self.assertAlmostEqual(weekly.seconds_to_empty, 4 * hour)
+        self.assertEqual(weekly.projected_remaining_at_reset, 16.0)
+
     def test_tiny_short_remaining_stabilizes_budget(self):
         from reminder_engine import limit_weekly
 

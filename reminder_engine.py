@@ -352,6 +352,7 @@ def limit_weekly(
                         budget = cycle_budget
                 elif cycle_budget is not None:
                     budget = cycle_budget
+                    available = budget * short.raw_remaining_percent / 100.0
                 if ratio is not None and w_rate > 0:
                     curr_cap = (short.raw_remaining_percent * ratio) / w_rate
                     available = min(available, max(0.0, curr_cap))

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-__version__ = "2.7.5"
+__version__ = "2.7.6"
 import os
 import re
 
@@ -8,6 +8,7 @@ APP_NAME = "GPT/AGY额度"
 REPO_URL = "https://github.com/haruka233/gpt-quota-reminder"
 RELEASES_URL = f"{REPO_URL}/releases"
 VERSION_NOTES: tuple[tuple[str, str], ...] = (
+    ("v2.7.6", "去除液态与磨砂玻璃的矩形模糊接缝，修正 GPT 周额度耗尽预测对本轮五小时额度的估算。"),
     ("v2.7.5", "修复实时模糊越过圆角形成灰色矩形的问题，保留模型切换时的连续悬停。"),
     ("v2.7.4", "液态与磨砂玻璃实时透视，鼠标经过 Gemini / Claude 时保留双平台详情，点击图标仍可切换模型。"),
     ("v2.7.3", "全面提升液态玻璃全视图文字对比度：加深浅色绿/琥珀/橙/灰文字、提亮深色悬浮框次要与状态色、为详情页/悬浮框/任务栏全部液态玻璃文字加上微弱防眩光阴影并适度补回通透底衬。"),

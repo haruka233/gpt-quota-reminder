@@ -711,8 +711,6 @@ class LayeredGlassWindow:
         self._wndproc_ref = WNDPROC(self._wnd_proc)
         self.hwnd: int = 0
         self._create_window()
-        self._blur_hwnd = 0
-        self._blur_failed = False
         self._material_key = self._base = self._rim = self._spot = None
         self._composed = None
         self._slide = None
@@ -780,12 +778,9 @@ class LayeredGlassWindow:
             self.animating = False
             self._material_key = key
             self._accent = bool(self.hwnd and material.mode != "classic" and material.enabled())
-            self._release_blur()
         self._base = image
         self._x, self._y = x, y
         self._paint()
-        if self._visible:
-            self._sync_blur()
 
     def _system_anim_enabled(self) -> bool:
         flag = ctypes.c_int()
@@ -795,11 +790,12 @@ class LayeredGlassWindow:
         frame = self._base
         if self._accent and material.mode in ("frost", "liquid"):
             frame = self._base.copy()
+            if self._rim is not None and fade > 0:
+                backdrop = self._rim.copy()
+                backdrop.putalpha(backdrop.getchannel("A").point(lambda a: round(a * fade)))
+                backdrop.alpha_composite(frame)
+                frame = backdrop
             if material.mode == "liquid":
-                if self._rim is not None and fade > 0:
-                    rim = self._rim.copy()
-                    rim.putalpha(rim.getchannel("A").point(lambda a: round(a * fade)))
-                    frame.alpha_composite(rim)
                 if self._show_rim:
                     is_light_base = True
                     try:
@@ -848,7 +844,6 @@ class LayeredGlassWindow:
             self._x = tx
             if self.hwnd and self._visible:
                 _user32.SetWindowPos(self.hwnd, 0, tx, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)
-                self._sync_blur()
             self._update_anim_flag()
             return
         if self._follow_cur_x is None:
@@ -923,54 +918,18 @@ class LayeredGlassWindow:
             if t >= 1.0:
                 self._open_anim = False
                 self._rim = None
-                self._cur_alpha = 255
-                self._sync_blur()
+                self._paint()
         elif moved_x and self.hwnd:
             _user32.SetWindowPos(self.hwnd, 0, self._x, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)
-            self._sync_blur()
 
         self._update_anim_flag()
 
-    def _release_blur(self):
-        if getattr(self, "_blur_hwnd", 0):
-            _user32.DestroyWindow(self._blur_hwnd)
-        self._blur_hwnd = 0
-        self._blur_failed = False
-
-    def _sync_blur(self):
-        if not self.hwnd or not self._visible or self._hiding or not self._accent:
-            self._release_blur()
-            return
-        if self._open_anim or self._base is None:
-            return
-        inset, w, h = material.blur_bounds(self._base.size, self._pad, self._radius)
-        if min(w,h) < 4 or self._blur_failed:
-            return
-        x, y = self._x + inset, self._y + inset
-        if not self._blur_hwnd:
-            # Click-through, non-activating tool window directly below the UI.
-            styles = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | 0x20
-            self._blur_hwnd = _user32.CreateWindowExW(
-                styles, "Static", "", WS_POPUP, x,y,w,h,None,None,None,None)
-            if not self._blur_hwnd:
-                self._blur_failed = True
-                return
-            ok = self._upload(Image.new("RGBA",(w,h),(0,0,0,1)), x, y, surface=self._blur_hwnd)
-            if not ok or not material.native(self._blur_hwnd,(w,h),0,0,True):
-                self._release_blur()
-                self._blur_failed = True
-                return
-        if not _user32.SetWindowPos(self._blur_hwnd, self.hwnd, x,y,w,h,
-                                     SWP_NOACTIVATE | SWP_SHOWWINDOW):
-            self._release_blur()
-
-    def _upload(self, image: Image.Image, x: int, y: int, alpha_byte: int = 255, *, surface=None):
+    def _upload(self, image: Image.Image, x: int, y: int, alpha_byte: int = 255):
         if not self.hwnd:
             return
         rgba = image if image.mode == "RGBA" else image.convert("RGBA")
         w, h = rgba.size
-        if surface is None:
-            self._x, self._y, self._w, self._h = int(x), int(y), int(w), int(h)
+        self._x, self._y, self._w, self._h = int(x), int(y), int(w), int(h)
         raw = rgba_to_premultiplied_bgra(rgba)
 
         screen_dc = _user32.GetDC(None)
@@ -994,7 +953,7 @@ class LayeredGlassWindow:
                 pt_src = POINT(0, 0)
                 blend = BLENDFUNCTION(AC_SRC_OVER, 0, int(max(0, min(255, alpha_byte))), AC_SRC_ALPHA)
                 return _user32.UpdateLayeredWindow(
-                    surface or self.hwnd,
+                    self.hwnd,
                     screen_dc,
                     ctypes.byref(pt_dst),
                     ctypes.byref(sz),
@@ -1023,11 +982,9 @@ class LayeredGlassWindow:
         self._follow_target_x = self._x
         if self.hwnd:
             _user32.SetWindowPos(self.hwnd, 0, self._x, self._y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | 0x0004)  # SWP_NOZORDER
-            self._sync_blur()
 
     def set_visible(self, visible: bool, topmost: bool | None = None, fade_out: bool = False) -> None:
         if not visible:
-            self._release_blur()
             self._open_anim = self._follow_active = False
             self._slide = self._rim = None
             if fade_out and self._visible and self._composed is not None and self._system_anim_enabled():
@@ -1043,13 +1000,25 @@ class LayeredGlassWindow:
             was_hiding = self._hiding
             self._hiding = False
             if (not self._visible or was_hiding) and self._base is not None:
-                # Never freeze the desktop behind a visible card. Use a brief
-                # refraction only on first opening, never recapture a fading window.
+                # Take one rounded sample before the window is shown and fade it
+                # away as the card opens. The settled card remains transparent.
                 self._rim = None
                 if not self._strip and self._system_anim_enabled():
-                    if (self._accent and material.mode == "liquid" and not self._visible
-                            and (self._is_card or self._base.height - 2*self._pad >= 72)):
-                        self._rim = material.opening_rim(self._x, self._y, self._base.size, self._pad, self._radius)
+                    if self._accent and not self._visible:
+                        self._rim = material.sample_backdrop(
+                            self._x, self._y, self._base.size, self._pad, self._radius,
+                            blur_radius=5.0 if material.mode == "liquid" else 11.0,
+                            add_grain=material.mode == "frost",
+                            liquid_lens=material.mode == "liquid",
+                        )
+                        if material.mode == "liquid" and (
+                            self._is_card or self._base.height - 2 * self._pad >= 72
+                        ):
+                            rim = material.opening_rim(self._x, self._y, self._base.size, self._pad, self._radius)
+                            if self._rim is None:
+                                self._rim = rim
+                            elif rim is not None:
+                                self._rim.alpha_composite(rim)
                     self._open_dur = 0.18 if self._is_tooltip else 0.22
                     self._open_lift = 8 if self._is_tooltip else 10
                     self._start = time.monotonic()
@@ -1070,7 +1039,6 @@ class LayeredGlassWindow:
             z = HWND_TOPMOST if self._topmost else HWND_NOTOPMOST
             _user32.SetWindowPos(self.hwnd, z, self._x, self._y, self._w, self._h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
             _user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
-            self._sync_blur()
         else:
             _user32.ShowWindow(self.hwnd, SW_HIDE)
 
@@ -1079,12 +1047,10 @@ class LayeredGlassWindow:
         if self.hwnd and self._visible:
             z = HWND_TOPMOST if self._topmost else HWND_NOTOPMOST
             _user32.SetWindowPos(self.hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-            self._sync_blur()
 
     def keep_on_top(self) -> None:
         if self.hwnd and self._visible and self._topmost:
             _user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-            self._sync_blur()
 
     @property
     def visible(self) -> bool:
@@ -1095,7 +1061,6 @@ class LayeredGlassWindow:
         return self._x, self._y, self._w, self._h
 
     def destroy(self) -> None:
-        self._release_blur()
         if self.hwnd:
             try:
                 _user32.DestroyWindow(self.hwnd)

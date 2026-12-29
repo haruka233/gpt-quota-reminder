@@ -25,29 +25,6 @@ def enabled():
     except OSError:
         return True
 
-class Attribute(c.Structure):
-    _fields_ = [("id",I),("ptr",P),("size",c.c_size_t)]
-
-def blur_bounds(size, pad, radius):
-    """Largest symmetric rectangle with all four corners inside the rounded face."""
-    import math
-    w, h = size
-    r = min(radius, max(0, min(w, h) / 2 - pad))
-    inset = pad + math.ceil(r * (1 - math.sqrt(0.5)))
-    return inset, w - 2*inset, h - 2*inset
-
-
-def native(hwnd, size, pad, radius, on):
-    """Only called on the inset surface. Win11 ignores clipping for accent blur."""
-    if not hwnd or not on:
-        return False
-    values = (I*4)(3, 0, 0, 0)
-    arg = Attribute(19, c.cast(values, P), c.sizeof(values))
-    try:
-        return bool(user.SetWindowCompositionAttribute(P(hwnd), c.byref(arg)))
-    except (AttributeError, OSError):
-        return False
-
 @lru_cache(maxsize=16)
 def rounded_mask(size, pad, radius):
     """4x-supersampled anti-aliased rounded rectangle mask matching draw_shadow_rounded_rect."""
@@ -291,8 +268,8 @@ def liquid_sheen(size, pad, r, light=True):
     s = 2
     sw, sh = w * s, h * s
     sp = max(0, int(pad) * s)
-    sr = max(1, int(r) * s)
-    if sw - sp - 1 <= sp or sh - sp - 1 <= sp:
+    sr = max(1, min(int(r) * s, (min(sw, sh) - 2 * sp) // 2))
+    if min(sw, sh) - 2 * sp < 4 * s:
         return Image.new("RGBA", size, (0, 0, 0, 0))
 
     inner_w = sw - 2 * sp
