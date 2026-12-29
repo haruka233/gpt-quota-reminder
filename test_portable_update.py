@@ -70,7 +70,7 @@ class TestPortableUpdate(unittest.TestCase):
         with patch.object(update, "launch", side_effect=healthy_launch):
             self.assertEqual(update.apply_staged_update(self.folder, self.token, "2.8.0", lambda: False),
                              (self.target, False))
-        self.assertEqual((self.folder / "previous.exe").read_bytes(), self.old_exe)
+        self.assertEqual((self.folder / f"backup-{self.token}" / "previous.exe").read_bytes(), self.old_exe)
         self.assertEqual(update.read_json(self.folder / "result.json")["status"], "installed")
         self.assert_data_preserved()
 
@@ -78,7 +78,11 @@ class TestPortableUpdate(unittest.TestCase):
         self.stage()
         process = MagicMock()
         process.poll.return_value = 1
-        with patch.object(update, "launch", return_value=process):
+        def failed_launch(*args):
+            self.config.write_bytes(b'{"widget":null}')
+            self.history.write_bytes(b'{"history":[]}')
+            return process
+        with patch.object(update, "launch", side_effect=failed_launch):
             self.assertEqual(update.apply_staged_update(self.folder, self.token, "2.8.0", lambda: False),
                              (self.target, True))
         self.assertEqual(self.target.read_bytes(), self.old_exe)
@@ -115,3 +119,86 @@ class TestPortableUpdate(unittest.TestCase):
                     app._install_portable_update.assert_called_once_with("v2.8.1", manual=manual)
                 else:
                     app._install_portable_update.assert_not_called()
+
+
+    def test_rollback_removes_files_created_only_by_failed_version(self):
+        self.config.unlink()
+        self.history.unlink()
+        self.stage()
+        process = MagicMock()
+        process.poll.return_value = 1
+        def failed_launch(*args):
+            self.config.write_bytes(b"new config")
+            self.history.write_bytes(b"new history")
+            return process
+        with patch.object(update, "launch", side_effect=failed_launch):
+            self.assertEqual(update.apply_staged_update(self.folder, self.token, "2.8.0", lambda: False),
+                             (self.target, True))
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.history.exists())
+
+    def test_missing_backup_does_not_delete_or_overwrite_current_data(self):
+        backup = self.folder / "backup"
+        backup.parent.mkdir()
+        update.backup_installation(self.target, backup)
+        (backup / "data/state.json").unlink()
+        self.config.write_bytes(b"changed config")
+        self.history.write_bytes(b"changed history")
+        with self.assertRaises(OSError):
+            update.restore_installation(self.target, backup)
+        self.assertEqual(self.config.read_bytes(), b"changed config")
+        self.assertEqual(self.history.read_bytes(), b"changed history")
+
+    def test_manual_intent_joins_completed_check_queued_for_ui(self):
+        from queue import Queue
+        import main
+        from updater import ReleaseInfo
+
+        app = main.QuotaReminderApp.__new__(main.QuotaReminderApp)
+        app.cfg = {"update": {"auto_install": True}}
+        app._update_checking = app._update_install_requested = app._update_installing = False
+        app.actions = Queue()
+        app.engine = MagicMock(state={})
+        app.logger = MagicMock()
+        app._install_portable_update = MagicMock()
+        info = ReleaseInfo("v2.8.2", "2.8.2", "test", "", "", "")
+        with (patch.object(main, "portable", return_value=True),
+              patch.object(main, "check_latest_release", return_value=(info, True, None)) as check,
+              patch.object(main.threading, "Thread", side_effect=lambda **kw: MagicMock(start=kw["target"])),
+              patch.object(main, "show_info_dialog_async")):
+            app._start_update_check()
+            for _ in range(8):
+                app._start_update_check(manual=True, install=True)
+                app._start_update_check()
+            self.assertTrue(app._update_checking)
+            check.assert_called_once()
+            app._handle_action(app.actions.get_nowait())
+            self.assertFalse(app._update_checking)
+            self.assertTrue(app.actions.empty())
+            app._install_portable_update.assert_called_once_with("v2.8.2", manual=True)
+
+    def test_manual_install_takes_over_auto_download_after_switch_off(self):
+        import main
+
+        jobs = []
+        app = main.QuotaReminderApp.__new__(main.QuotaReminderApp)
+        app.cfg = {"update": {"auto_install": True}}
+        app._update_checking = app._update_install_requested = app._update_installing = app._exiting = False
+        app.enqueue_action = MagicMock()
+        app.root = MagicMock()
+        app.logger = MagicMock()
+        with (patch.object(main, "portable", return_value=True),
+              patch.object(main, "show_info_dialog_async"),
+              patch.object(main.threading, "Thread", side_effect=lambda **kw: MagicMock(start=lambda: jobs.append(kw["target"]))),
+              patch.object(update, "stage_release", return_value=self.digest) as stage,
+              patch.object(update, "start_helper", return_value=(MagicMock(poll=MagicMock(return_value=None)), self.token)) as helper,
+              patch.object(update, "read_json", return_value={})):
+            app._install_portable_update("v2.8.2", manual=False)
+            app.cfg["update"]["auto_install"] = False
+            for _ in range(8):
+                app._start_update_check(manual=True, install=True)
+            self.assertEqual(len(jobs), 1)
+            jobs.pop()()
+            app._handle_action(app.enqueue_action.call_args.args[0])
+        stage.assert_called_once()
+        helper.assert_called_once()

@@ -21,6 +21,7 @@ EXE_NAME = "GPT-AGY-Quota.exe"
 CHECKSUM_NAME = "SHA256SUMS.txt"
 UPDATE_DIR = ".portable-update"
 UPDATE_MUTEX_SUFFIX = "_portable_update"
+USER_STATE_FILES = (Path("config.json"), Path("data/state.json"))
 TAG_PATTERN = re.compile(r"v\d+\.\d+\.\d+")
 CHECKSUM_PATTERN = re.compile(r"([a-fA-F0-9]{64})[ \t]+\*?GPT-AGY-Quota\.exe[ \t]*")
 DOWNLOAD_HOSTS = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
@@ -129,7 +130,7 @@ def wait_for(predicate, seconds: float) -> bool:
     return False
 
 
-def replace_executable(source: Path, target: Path) -> None:
+def replace_file(source: Path, target: Path) -> None:
     def replace():
         try:
             os.replace(source, target)
@@ -139,6 +140,50 @@ def replace_executable(source: Path, target: Path) -> None:
 
     if not wait_for(replace, 10):
         raise PermissionError(f"程序文件被占用：{target.name}")
+
+
+def backup_installation(exe: Path, backup: Path) -> None:
+    backup.mkdir()
+    shutil.copyfile(exe, backup / "previous.exe")
+    present = []
+    for relative in USER_STATE_FILES:
+        source = exe.parent / relative
+        try:
+            source_file = source.open("rb")
+        except FileNotFoundError:
+            continue
+        saved = backup / relative
+        with source_file:
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            with saved.open("wb") as saved_file:
+                shutil.copyfileobj(source_file, saved_file)
+        present.append(relative.as_posix())
+    write_json(backup / "state-files.json", {"present": present})
+
+
+def restore_installation(exe: Path, backup: Path) -> None:
+    present = read_json(backup / "state-files.json").get("present")
+    allowed = {path.as_posix() for path in USER_STATE_FILES}
+    if (not isinstance(present, list) or any(not isinstance(name, str) or name not in allowed for name in present)
+            or not (backup / "previous.exe").is_file()
+            or any(not (backup / name).is_file() for name in present)):
+        raise OSError("更新备份不完整")
+    restore = backup / "restore"
+    restore.mkdir(exist_ok=True)
+    for relative in USER_STATE_FILES:
+        saved, target = backup / relative, exe.parent / relative
+        if relative.as_posix() in present:
+            staged = restore / relative
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(saved, staged)
+            replace_file(staged, target)
+        else:
+            # A failed first launch may create files that did not previously exist.
+            target.unlink(missing_ok=True)
+    staged_exe = restore / "previous.exe"
+    shutil.copyfile(backup / "previous.exe", staged_exe)
+    replace_file(staged_exe, exe)
 
 
 def apply_staged_update(folder: Path, token: str, current: str, gui_running) -> tuple[Path, bool]:
@@ -152,7 +197,7 @@ def apply_staged_update(folder: Path, token: str, current: str, gui_running) -> 
         raise ValueError("更新交接无效")
     target = folder.parent / name
     payload = folder / "download.exe"
-    backup = folder / "previous.exe"
+    backup = folder / f"backup-{token}"
     ready = folder / "ready.json"
     health = folder / "health.json"
     result = folder / "result.json"
@@ -169,8 +214,8 @@ def apply_staged_update(folder: Path, token: str, current: str, gui_running) -> 
     candidate = None
     replaced = False
     try:
-        shutil.copyfile(target, backup)
-        replace_executable(payload, target)
+        backup_installation(target, backup)
+        replace_file(payload, target)
         replaced = True
         candidate = launch(target, "--portable-update-health", token, tag)
         def candidate_finished():
@@ -183,7 +228,7 @@ def apply_staged_update(folder: Path, token: str, current: str, gui_running) -> 
             if replaced:
                 if candidate is not None:
                     stop_candidate(candidate)
-                replace_executable(backup, target)
+                restore_installation(target, backup)
         except Exception:
             write_json(result, {"tag": tag, "status": "rollback_failed", "detail": backup.name})
             raise

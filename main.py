@@ -762,6 +762,7 @@ class QuotaReminderApp:
         self._update_checking = False
         self._update_install_requested = False
         self._update_installing = False
+        self._update_install_manual = False
         self._exiting = False
 
         enable_dpi_awareness()
@@ -1941,6 +1942,8 @@ class QuotaReminderApp:
 
     def _start_update_check(self, manual: bool = False, install: bool = False) -> None:
         if self._update_installing:
+            if install:
+                self._update_install_manual = True
             if manual:
                 show_info_dialog_async(f"{APP_NAME} · 更新", "正在准备安装更新。")
             return
@@ -1955,30 +1958,14 @@ class QuotaReminderApp:
         def _worker() -> None:
             try:
                 info, has_update, err = check_latest_release(__version__, timeout=8.0)
-                self.enqueue_action(
-                    "update_check_done|" + json.dumps(
-                        {
-                            "manual": manual,
-                            "has_update": has_update,
-                            "err": err,
-                            "info": (
-                                {
-                                    "tag": info.tag,
-                                    "version": info.version,
-                                    "name": info.name,
-                                    "url": info.url,
-                                    "notes": info.notes,
-                                    "published_at": info.published_at,
-                                }
-                                if info is not None
-                                else None
-                            ),
-                        },
-                        ensure_ascii=False,
-                    )
-                )
-            finally:
-                self._update_checking = False
+            except Exception as exc:
+                info, has_update, err = None, False, str(exc) or type(exc).__name__
+            self.enqueue_action("update_check_done|" + json.dumps({
+                "manual": manual,
+                "has_update": has_update,
+                "err": err,
+                "info": vars(info) if info is not None else None,
+            }, ensure_ascii=False))
 
         try:
             threading.Thread(target=_worker, name="update-check", daemon=True).start()
@@ -1989,12 +1976,14 @@ class QuotaReminderApp:
                 show_info_dialog_async(f"{APP_NAME} · 更新", "无法启动检查更新，请稍后再试。")
 
     def _handle_update_check_result(self, payload_json: str) -> None:
+        # Keep checks coalesced until the UI has consumed the worker's result.
+        self._update_checking = False
+        install_requested = self._update_install_requested is True
+        self._update_install_requested = False
         try:
             data = json.loads(payload_json)
         except json.JSONDecodeError:
             return
-        install_requested = self._update_install_requested is True
-        self._update_install_requested = False
         manual = bool(data.get("manual")) or install_requested
         has_update = bool(data.get("has_update"))
         err = data.get("err")
@@ -2080,6 +2069,7 @@ class QuotaReminderApp:
         if not portable() or self._update_installing or self._exiting:
             return
         self._update_installing = True
+        self._update_install_manual = manual
         self.logger.info("Downloading portable update %s", tag)
 
         def download():
@@ -2098,18 +2088,21 @@ class QuotaReminderApp:
 
     def _portable_update_failed(self, tag: str, message: str, manual: bool) -> None:
         self._update_installing = False
+        self._update_install_manual = False
         self.logger.warning("Portable update %s failed: %s", tag, message)
         if manual:
             show_info_dialog_async(f"{APP_NAME} · 更新失败", message)
 
     def _finish_update_download(self, payload: str) -> None:
         result = json.loads(payload)
-        tag, manual = result["tag"], result["manual"]
+        tag = result["tag"]
+        manual = result["manual"] or self._update_install_manual
         if result.get("error"):
             self._portable_update_failed(tag, result["error"], manual)
             return
         if not manual and not self.cfg.get("update", {}).get("auto_install", False):
             self._update_installing = False
+            self._update_install_manual = False
             return
         try:
             process, token = portable_update.start_helper(Path(sys.executable), tag, result["digest"])
@@ -2180,7 +2173,7 @@ class QuotaReminderApp:
         except OSError:
             pass
         if status == "rolled_back":
-            self._notify(f"{APP_NAME} · 更新已回退", f"{tag} 未通过启动检查，已恢复上一版。", sound=False)
+            self._notify(f"{APP_NAME} · 更新已回退", f"{tag} 未通过启动检查，已恢复上一版、配置和额度历史。", sound=False)
 
     def run(self) -> None:
         self.logger.info(
@@ -2297,7 +2290,8 @@ def main() -> int:
         except Exception:
             result = portable_update.read_json(APP_DIR / "result.json")
             if result.get("status") == "rollback_failed":
-                ctypes.windll.user32.MessageBoxW(None, f"自动回退失败。旧版备份位于：{APP_DIR / 'previous.exe'}", APP_NAME, 0x10)
+                backup = APP_DIR / str(result.get("detail") or "")
+                ctypes.windll.user32.MessageBoxW(None, f"自动回退失败。备份位于：{backup}", APP_NAME, 0x10)
             return 1
         finally:
             release_mutex(update_lock)

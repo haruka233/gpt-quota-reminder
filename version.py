@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-__version__ = "2.8.0"
+__version__ = "2.8.1"
 import os
 import re
 
@@ -8,6 +8,7 @@ APP_NAME = "GPT/AGY额度"
 REPO_URL = "https://github.com/haruka233/gpt-quota-reminder"
 RELEASES_URL = f"{REPO_URL}/releases"
 VERSION_NOTES: tuple[tuple[str, str], ...] = (
+    ("v2.8.1", "更新失败时同时回退配置与额度历史，合并手动和自动更新请求。"),
     ("v2.8.0", "Windows 便携版支持立即更新和可选自动安装，校验下载后替换并重启，启动失败时回退。"),
     ("v2.7.9", "短时间内重开详情复用最近同步结果，GPT 线程启动失败后自动重试。"),
     ("v2.7.8", "打开额度详情时立即发起一次 GPT 与 AGY 实时刷新。"),
